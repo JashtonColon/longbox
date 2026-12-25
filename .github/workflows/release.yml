@@ -1,0 +1,73 @@
+# Builds Longbox.apk on GitHub. On a version tag (v1.3, v1.4...) it also makes the release with the APK,
+# using notes/<tag>.md for the release notes. The app's built-in updater then offers it on phones.
+#
+# Needs the repository secret LONGBOX_KEYSTORE: longbox.keystore as base64 (see README, "Releases").
+# Every build must be signed with that same key, or phones refuse the update.
+name: Build and release Longbox
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.LONGBOX_KEYSTORE }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No LONGBOX_KEYSTORE secret yet, so nothing was built. See the README's Releases section."
+            echo "HAVE_KEY=false" >> "$GITHUB_ENV"; exit 0
+          fi
+          echo "$KEY" | base64 -d > longbox.keystore
+          echo "HAVE_KEY=true" >> "$GITHUB_ENV"
+
+      - name: Check the version matches the tag
+        if: env.HAVE_KEY == 'true' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(grep -o 'android:versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::AndroidManifest.xml says versionName $v but the tag is $GITHUB_REF_NAME"; exit 1; }
+
+      - name: Install the Android build tools (Ubuntu packages, no Gradle)
+        if: env.HAVE_KEY == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q aapt apksigner zipalign dalvik-exchange android-sdk-platform-23 android-framework-res openjdk-21-jdk-headless
+
+      - name: Build
+        if: env.HAVE_KEY == 'true'
+        run: |
+          bash build.sh
+          # the right key, or phones won't install it over the old Longbox
+          apksigner verify --print-certs Longbox.apk | grep -q "SHA-1 digest: 1b49a08d10541778569d9b68e8e059f99f1ec5f4" \
+            || { echo "::error::Longbox.apk isn't signed with Longbox's key. Check the LONGBOX_KEYSTORE secret."; exit 1; }
+          rm -f longbox.keystore
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAVE_KEY == 'true'
+        with:
+          name: Longbox-apk
+          path: Longbox.apk
+
+      - name: Release
+        if: env.HAVE_KEY == 'true' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="notes/$GITHUB_REF_NAME.md"
+          [ -f "$notes" ] || { echo "Longbox ${GITHUB_REF_NAME#v}" > /tmp/notes.md; notes=/tmp/notes.md; }
+          title="Longbox ${GITHUB_REF_NAME#v}"
+          [ -s "notes/$GITHUB_REF_NAME.title" ] && title=$(head -1 "notes/$GITHUB_REF_NAME.title")
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" Longbox.apk --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" Longbox.apk --title "$title" --notes-file "$notes"
+          fi

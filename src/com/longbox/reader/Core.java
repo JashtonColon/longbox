@@ -150,6 +150,10 @@ public class Core {
             if (kind.equals("thumb")) return image(thumb(p[2]));
             if (kind.equals("peek")) return image(peek(p[2], Integer.parseInt(p[3])));
             if (kind.equals("pages")) return Response.text(200, pages(p[2]), "application/json");
+            if (kind.equals("meta")) {                       // a comic's ComicInfo.xml, if it has one
+                byte[] x = meta(p[2]);
+                return x == null ? missing() : Response.bytes(x, "text/plain", false);
+            }
             if (kind.equals("page")) {
                 Book b = book(p[2]);
                 int n = Integer.parseInt(p[3]);
@@ -200,6 +204,24 @@ public class Core {
         } catch (Throwable t) {
             return "{\"kind\":\"error\",\"why\":\"This file is damaged or isn't really a book.\"}";
         }
+    }
+
+    /** ComicInfo.xml from a zip comic (any letter case, top level), or null. */
+    byte[] meta(String id) throws Exception {
+        File f = files.get(id);
+        if (f == null) return null;
+        File un = rarFile(id);
+        if (un.exists()) f = un;
+        if (Book.sniff(f) != Book.ZIP) return null;
+        java.util.zip.ZipFile z = new java.util.zip.ZipFile(f);
+        try {
+            Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry e = en.nextElement();
+                if (e.getName().equalsIgnoreCase("ComicInfo.xml") && e.getSize() < (1 << 20)) return readAll(z.getInputStream(e));
+            }
+            return null;
+        } finally { z.close(); }
     }
 
     Book book(String id) throws Exception {

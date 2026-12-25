@@ -5,40 +5,51 @@ Android comic and book reader. No ads, no account, no tracking.
 - Reads CBZ, CBR (RAR4 and RAR5), CBT, ZIP, PDF and EPUB. Files are recognized by content, so a zip named `.cbr` opens. CB7 is not supported.
 - Finds CBZ/CBR/CBT anywhere on the phone. PDF, EPUB and ZIP only in chosen folders and in `Comics`.
 - Home shows the page you stopped on, next in series, unread and favorites. Ratings are 1 to 5 stars.
-- Get comics: Digital Comic Museum, Comic Book Plus, two Internet Archive picks, any OPDS server.
-- Comic Scraper (in Get comics): search Batcave, MangaDex and WeebCentral, or paste a series or chapter link, then download issues, trades (TPBs, each one file even when the site splits it into parts) or chapters into `Comics/<series>`. Choose a number range or every one; comics already in the folder are skipped. When Batcave shows a "verify you are human" check, its page comes to the front so you can tap it.
+- Reader: tap or swipe, pinch to zoom, left to right, right to left (manga) or scrolling. Two pages side by side when the phone is sideways or on a tablet. At the end, one more page turn opens the next issue (or the next book in a reading order).
+- Library: search, filters, a series per folder (a folder with several titles lists each title in order), mark a whole series read or unread, reading orders across series, and a storage view.
+- Comic details: the writer, artist, publisher, year and summary from a comic's ComicInfo.xml show on its info card.
+- Get comics: Digital Comic Museum, Comic Book Plus, two Internet Archive picks, any OPDS server, and the Comic Scraper PC app's shared library ("Download all" saves into series folders).
+- Comic Scraper (in Get comics): search Batcave, MangaDex and WeebCentral, or paste a series or chapter link, then download issues, trades (TPBs, each one file even when the site splits it into parts) or chapters into `Comics/<series>`. Each comic gets a ComicInfo.xml. Choose a number range or every one; comics already in the folder are skipped. When Batcave shows a "verify you are human" check, its page comes to the front so you can tap it.
+  - **Follow** a series: once a day, when Longbox opens, new issues or chapters download by themselves.
+  - **League of Comic Geeks reading lists**: paste a list; each series is matched to Batcave and every issue that's out downloads in reading order (`0001 - Title #1.cbz`). The list also becomes a reading order.
+  - Downloads keep going with the screen off, with a notification showing progress and a Stop button.
+- Google Drive sync of reading progress, ratings and reading orders (Settings → Google Drive sync).
 - Updates itself: once a day (or from Settings → Updates) it checks this repo's latest GitHub release, and **Update now** downloads the APK and opens Android's installer. Only a newer Longbox from this repo's releases, signed with the same key, is accepted.
 - Android 7.0 or newer.
 
 ## Layout
-- `src/.../Core.java`, `Book.java`: scanning, opening files, thumbnails. No Android code, so they run on a PC.
-- `src/.../MainActivity.java`: Android side (permissions, storage, downloads, PDF drawing).
+- `src/.../Core.java`, `Book.java`: scanning, opening files, thumbnails, `/meta/<id>` (a comic's ComicInfo.xml). No Android code, so they run on a PC.
+- `src/.../MainActivity.java`: Android side (permissions, storage, downloads, PDF drawing) and the `Native` bridge the screens call.
 - `src/.../BrowseActivity.java`: the comic museum browser.
 - `src/.../Site.java`: Comic Scraper's hidden browser for the comic sites. Their pages reach the app only as text.
-- `src/.../Grab.java`: saves a comic's page images as one .cbz. No Android code.
-- `src/.../Updater.java` and `assets/update.js`: the built-in updater. A release needs a `vX.Y` tag and `Longbox.apk` attached, with a higher versionCode in AndroidManifest.xml.
-- `assets/scraper.js`: Comic Scraper's screens and site reading (ported from the Comic Scraper app's Python engine).
+- `src/.../Grab.java`: saves a comic's page images (and its ComicInfo.xml) as one .cbz. No Android code.
+- `src/.../Bg.java`: the foreground service that keeps downloads running with the screen off (wake lock, Wi-Fi lock, progress notification).
+- `src/.../Sync.java` and `assets/sync.js`: Google Drive sync. Sign-in is Google's device flow (a code entered at google.com/device), scope `drive.appdata` only. The client ID and secret are entered in Settings and kept in the app's private storage.
+- `src/.../Updater.java` and `assets/update.js`: the built-in updater.
 - `assets/`: screens and reader (`app.js`, `app.css`). `unrar-worker.js` is built from node-unrar-js (MIT) by `devtest/rar-worker.js`.
-- `build.sh` makes the APK. Keep `longbox.keystore`: updates only install over the old app if signed with it.
+  - `scraper.js`: Comic Scraper's screens and site reading (ported from the Comic Scraper app's Python engine).
+  - `follow.js`: Follow. `lists.js`: Comic Geeks reading lists (port of the app's `readinglist.py`). `orders.js`: reading orders.
+- Saved data (app storage): `state.json` (per book: page, finished, rating, last changed), `settings.json`, `catalogs.json`, `follows.json`, `lists.json`, `orders.json`, `drive.json`.
+- `build.sh` makes the APK. It needs `longbox.keystore` next to it: without it, it makes a new key, and a build with a new key won't install over Longbox on a phone.
+
+## Releases
+GitHub Actions (`.github/workflows/release.yml`) builds Longbox.apk on every `vX.Y` tag and makes the release, with `notes/vX.Y.md` as its notes and `notes/vX.Y.title` as its title. The updater on phones then offers it.
+
+1. Raise `android:versionCode` and set `android:versionName` in AndroidManifest.xml to match the tag (`1.4` for `v1.4`).
+2. Write `notes/v1.4.md` (and `notes/v1.4.title`).
+3. Push, then push the tag: `git tag v1.4 && git push origin v1.4`.
+
+The workflow needs the repository secret **LONGBOX_KEYSTORE**: `longbox.keystore` as base64 (`base64 -w0 longbox.keystore`, or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("longbox.keystore"))` in PowerShell). Without it the workflow builds nothing and says so. It checks that the APK is signed with Longbox's key (SHA-1 `1b49a08d10541778569d9b68e8e059f99f1ec5f4`).
 
 ## Testing on a PC
-    python3 devtest/make_comics.py /tmp/lb/phone
-    javac -d /tmp/lb/classes src/com/longbox/reader/{Core,Book,Grab}.java devtest/DevServer.java
-    java -cp /tmp/lb/classes DevServer /tmp/lb/phone /tmp/lb/store assets 8124 &
-    python3 devtest/test.py /tmp/lb 8124
-    python3 devtest/scraper_test.py /tmp/lb 8124     # Comic Scraper against fake copies of the three sites (run after test.py)
-    python3 devtest/update_test.py /tmp/lb 8124      # the updater's screens
-    python3 devtest/fixes_test.py /tmp/lb 8124       # series with two titles; swiping a sheet closed
-    javac -d /tmp/lb/classes src/com/longbox/reader/{Core,Book,Grab}.java devtest/GrabTest.java && java -cp /tmp/lb/classes GrabTest /tmp/lb/grab
+    bash devtest/run_all.sh /tmp/lb 8124
 
-## Later task: Google Drive progress sync
-Not built yet. What is already in place:
-- `state.json` holds `books[id] = {p, n, at, done, stars, up}`: page, page count, last read, finished, rating, last changed.
-- `id` comes from file name + size, so the same file has the same id on every phone.
-- `up` is stamped on every change.
+That makes a test phone (`devtest/make_comics.py`), starts `devtest/DevServer.java` (Core, Book and Grab with a stand-in for the phone) and runs, in order:
+- `test.py`: library, reader, RAR, PDF, EPUB, ratings, delete.
+- `scraper_test.py`: Comic Scraper against fake copies of Batcave, MangaDex and WeebCentral.
+- `update_test.py`: the updater's screens.
+- `fixes_test.py`: a series with two titles; swiping a sheet closed.
+- `features_test.py`: comic details, Follow, background downloads, Comic Geeks lists (fake League of Comic Geeks), reading orders, next issue, two-page spreads, mark read, storage, Google Drive sync, the PC app's shared library.
+- `GrabTest.java`: saving comics from a local web server.
 
-Steps:
-1. In Google Cloud Console, create a project, turn on the Drive API, and make an Android OAuth client for `com.longbox.reader` with the SHA-1 of `longbox.keystore`. Only the account owner can do this.
-2. Sign in with the `drive.appdata` scope only: a hidden app folder, no access to other Drive files.
-3. On open: download `state.json`, merge per book keeping the higher `up`, save. On close and after reading: upload.
-4. Settings: Connect Google Drive, last synced time, Sync now, Disconnect.
+Needs Playwright with Chromium, cairocffi (pip), rar and poppler-utils (apt).

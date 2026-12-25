@@ -28,7 +28,11 @@ public class MainActivity extends Activity implements Core.Platform {
     final ExecutorService grabs = Executors.newFixedThreadPool(2);   // Comic Scraper: comics saving at once
     Site site;                                                       // Comic Scraper's browser for the comic sites
     Updater upd;                                                     // the built-in updater
+    Sync sync;                                                       // Google Drive progress sync
+    static MainActivity live;                                        // for the background service's Stop button
+    final Handler timers = new Handler(Looper.getMainLooper());
     private boolean hadAccess;
+    boolean askedNotify;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -55,6 +59,13 @@ public class MainActivity extends Activity implements Core.Platform {
         });
         site = new Site(this);
         upd = new Updater(this);
+        sync = new Sync(this);
+        live = this;
+        // keep the pages working at full speed while downloads run with the screen off (Android 8+)
+        if (Build.VERSION.SDK_INT >= 26) {
+            for (WebView w : new WebView[] { web, site.web })
+                try { WebView.class.getMethod("setRendererPriorityPolicy", int.class, boolean.class).invoke(w, 2, false); } catch (Exception e) { /* older WebView */ }
+        }
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
         root.addView(site.web, new android.widget.FrameLayout.LayoutParams(-1, -1));     // hidden behind the app
         root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -134,7 +145,7 @@ public class MainActivity extends Activity implements Core.Platform {
         web.evaluateJavascript("window.LB&&LB.flush()", null);
         super.onPause();
     }
-    @Override protected void onDestroy() { work.shutdown(); scans.shutdown(); grabs.shutdownNow(); WebView w = web; web = null; w.destroy(); site.web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { live = null; Bg.stop(this); sync.cancel = true; work.shutdown(); scans.shutdown(); grabs.shutdownNow(); WebView w = web; web = null; w.destroy(); site.web.destroy(); super.onDestroy(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); emit("night", String.valueOf(night())); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }
     @Override public void onBackPressed() {
@@ -280,8 +291,10 @@ public class MainActivity extends Activity implements Core.Platform {
 
     interface Progress { void at(long done, long total); }
 
-    static File fetch(HttpURLConnection c, String name, Progress p) throws IOException {
-        File dir = comicsDir(), part = File.createTempFile(".get", ".part", dir);
+    static File fetch(HttpURLConnection c, String name, Progress p) throws IOException { return fetch(c, comicsDir(), name, p); }
+    static File fetch(HttpURLConnection c, File dir, String name, Progress p) throws IOException {
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Couldn't make the folder " + dir.getName() + ".");
+        File part = File.createTempFile(".get", ".part", dir);
         long total = c.getContentLength(), done = 0, last = 0;
         try {
             InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part);
@@ -332,6 +345,7 @@ public class MainActivity extends Activity implements Core.Platform {
         final boolean browser = j.optBoolean("browser", true);
         int[] missing = new int[1];
         final long[] last = new long[1];
+        String info = j.optString("info", null);
         File f = Grab.run(j.optString("dir"), j.getString("name"), urls, refs, comicsDir(), new Grab.Fetcher() {
             public byte[] get(String url, String referer) throws IOException {
                 HttpURLConnection c = open(url, browser, referer, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
@@ -345,13 +359,13 @@ public class MainActivity extends Activity implements Core.Platform {
                 last[0] = now;
                 emit("sprogress", "{\"req\":" + Core.q(req) + ",\"done\":" + done + ",\"total\":" + total + "}");
             }
-        }, missing);
+        }, missing, info);
         emit("sdone", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + ",\"missing\":" + missing[0] + "}");
     }
 
     // ---- saved data -------------------------------------------------------------------
 
-    static final List<String> STORES = Arrays.asList("state", "settings", "catalogs");
+    static final List<String> STORES = Arrays.asList("state", "settings", "catalogs", "follows", "lists", "orders", "meta");
     String load(String n) {
         if (!STORES.contains(n)) return "";
         try { return new String(Core.readAll(new FileInputStream(new File(getFilesDir(), n + ".json"))), "UTF-8"); }
@@ -455,6 +469,57 @@ public class MainActivity extends Activity implements Core.Platform {
                     if (!MainActivity.this.hasAccess()) throw new IOException("Allow file access first so comics can be saved.");
                     grabComic(req, json);
                 } catch (Exception e) { emit("sfail", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        /** Like download, into a folder inside Comics (a series from the PC's shared library). */
+        @JavascriptInterface public void downloadTo(final String req, final String url, final String dir, final String name) {
+            work.execute(new Runnable() { public void run() {
+                try {
+                    if (!MainActivity.this.hasAccess()) throw new IOException("Allow file access first so the comic can be saved.");
+                    String d = dir == null ? "" : dir.trim();
+                    File into = d.length() == 0 ? comicsDir() : new File(comicsDir(), Core.safeName(d));
+                    File f = fetch(connect(url, null, null), into, name, new Progress() {
+                        public void at(long a, long t) { emit("progress", "{\"req\":" + Core.q(req) + ",\"done\":" + a + ",\"total\":" + t + "}"); }
+                    });
+                    emit("downloaded", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + "}");
+                } catch (Exception e) { emit("failed", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        // ---- running in the background ----
+        @JavascriptInterface public void bgShow(String title, String text, int done, int total) {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED && !askedNotify) {
+                askedNotify = true;
+                runOnUiThread(new Runnable() { public void run() { requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 2); } });
+            }
+            Bg.show(MainActivity.this, title, text, done, total);
+        }
+        @JavascriptInterface public void bgStop() { Bg.stop(MainActivity.this); }
+        @JavascriptInterface public void tell(String title, String text) { Bg.news(MainActivity.this, title, text); }
+        /** A timer kept by the phone: the page's own timers slow down when the screen is off. */
+        @JavascriptInterface public void later(final String id, int ms) {
+            timers.postDelayed(new Runnable() { public void run() { emit("later", Core.q(id)); } }, Math.max(0, Math.min(ms, 600000)));
+        }
+        // ---- Google Drive ----
+        @JavascriptInterface public String driveStatus() { return sync.status(); }
+        @JavascriptInterface public String driveSetup(String id, String secret) { try { sync.setup(id, secret); return ""; } catch (Exception e) { return why(e); } }
+        @JavascriptInterface public void driveConnect() { sync.cancel = true; work.execute(new Runnable() { public void run() { sync.connect(); } }); }
+        @JavascriptInterface public void driveCancel() { sync.cancel = true; }
+        @JavascriptInterface public void driveForget() { sync.forget(); }
+        /** Google's code page (google.com/device), and nothing else. */
+        @JavascriptInterface public void driveOpen(String url) {
+            final String u = url != null && url.matches("https://(www\\.)?google\\.com/device") ? url : "https://www.google.com/device";
+            runOnUiThread(new Runnable() { public void run() { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); } catch (Exception e) { /* no browser */ } } });
+        }
+        @JavascriptInterface public void driveGet(final String req) {
+            work.execute(new Runnable() { public void run() {
+                try { emit("drivedata", "{\"req\":" + Core.q(req) + ",\"ok\":true,\"text\":" + Core.q(sync.get()) + "}"); }
+                catch (Exception e) { emit("drivedata", "{\"req\":" + Core.q(req) + ",\"ok\":false,\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        @JavascriptInterface public void drivePut(final String req, final String text) {
+            work.execute(new Runnable() { public void run() {
+                try { sync.put(text); emit("drivedata", "{\"req\":" + Core.q(req) + ",\"ok\":true}"); }
+                catch (Exception e) { emit("drivedata", "{\"req\":" + Core.q(req) + ",\"ok\":false,\"why\":" + Core.q(why(e)) + "}"); }
             } });
         }
         // ---- updates ----

@@ -6,6 +6,7 @@ const I = {
   home: '<path d="M3 11 12 4l9 7v9H3z"/><path d="M3 15l18-3"/>', lib: '<path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 5l3.6-.8 2 15-3.6.8z"/>', get: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   gear: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>', back: '<path d="M19 12H5m7-7-7 7 7 7"/>', play: '<path d="M7 4v16l13-8z"/>', find: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   ok: '<path d="m4 12 6 6L20 6"/>', star: '<path d="M12.0 3.0L14.5 9.1L21.1 9.6L16.1 13.9L17.6 20.4L12.0 16.9L6.4 20.4L7.9 13.9L2.9 9.6L9.5 9.1z"/>', folder: '<path d="M3 6h6l2 3h10v10H3z"/>', on: '<path d="m9 5 7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>', spread: '<path d="M3 5h8v14H3zM13 5h8v14h-8z"/>', drive: '<path d="M8 4h8l6 10-4 6H6l-4-6z"/><path d="M8 4l6 10H2M16 4 10 14h12"/>', up: '<path d="M12 19V5m-6 6 6-6 6 6"/>', down: '<path d="M12 5v14m-6-6 6 6 6-6"/>', box: '<path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/>',
   again: '<path d="M4 4v6h6M4.500 10A8 8 0 1 1 4 14"/>', bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', way: '<path d="M4 8h15m-4-4 4 4-4 4M20 17H5m4 4-4-4 4-4"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.01"/>', server: '<path d="M4 4h16v6H4zM4 14h16v6H4zM8 7v.01M8 17v.01"/>', globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>'
 };
 const ic = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -79,29 +80,38 @@ const screens = {
     if (!Native.hasAccess()) return welcome();
     return title('Library') + `<label class="find">${ic('find')}<input id="q" type="search" placeholder="Search ${books.length} books" value="${esc(query)}" aria-label="Search your books"></label>
     <div class="chips">${[['all', 'All'], ['new', 'Unread'], ['going', 'Reading'], ['done', 'Finished'], ['rated', 'Rated']].map(([k, t]) => `<button class="chip ${filter === k ? 'on' : ''}" aria-pressed="${filter === k}" data-act="filter" data-f="${k}"><span>${t}</span></button>`).join('')}</div>
-    <div class="bar2"><label class="pick">Sort by&nbsp;<select id="sort">${[['name', 'name'], ['added', 'newest'], ['read', 'last read'], ['stars', 'rating']].map(([k, t]) => `<option value="${k}" ${set.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="pick" data-act="group">${set.group === 'series' ? 'Show every issue' : 'Group by series'}</button></div><div id="found">${found()}</div>`;
+    <div class="bar2"><label class="pick">Sort by&nbsp;<select id="sort">${[['name', 'name'], ['added', 'newest'], ['read', 'last read'], ['stars', 'rating']].map(([k, t]) => `<option value="${k}" ${set.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="pick" data-act="group">${set.group === 'series' ? 'Show every issue' : 'Group by series'}</button><button class="pick" data-act="orders">${ic('list')}Reading orders</button></div><div id="found">${found()}</div>`;
   },
   series(k) {
     const l = series[k]; if (!l) return title('Library') + '<p class="empty soft">These books are no longer on your phone.</p>';
     const at = l.find(b => st(b.id).at && !st(b.id).done) || l.find(b => !st(b.id).done) || l[0], runs = new Set(l.map(b => b.run)).size;
-    return title(k, 1) + `<div class="bar2" style="margin-bottom:14px"><button class="btn hot" data-act="read" data-id="${at.id}">${st(at.id).at && !st(at.id).done ? 'Continue' : 'Read'} ${runs > 1 ? esc(at.title) : at.no != null ? '#' + at.no : ''}</button><span class="under">${mini(avg(l))}</span></div>${runs > 1
+    return title(k, 1) + `<div class="bar2" style="margin-bottom:14px"><button class="btn hot" data-act="read" data-id="${at.id}">${st(at.id).at && !st(at.id).done ? 'Continue' : 'Read'} ${runs > 1 ? esc(at.title) : at.no != null ? '#' + at.no : ''}</button><span class="under">${mini(avg(l))}</span><button class="icon" data-act="sermenu" data-k="${esc(k)}" aria-label="More for this series" style="margin-left:auto">${ic('info')}</button></div>${runs > 1
       ? l.map((b, i) => (i === 0 || b.run !== l[i - 1].run ? `${i ? '</div>' : ''}<h2 class="title-run">${esc(b.run)}</h2><div class="grid">` : '') + book(b)).join('') + '</div>'
       : `<div class="grid">${l.map(book).join('')}</div>`}`;
   },
   get() {
     return title('Get comics') + `<p class="soft" style="padding:0 var(--pad) 14px">Everything you download goes to the Comics folder on your phone and shows up in your library.</p>
     <section style="margin-top:6px"><header><h2>Comic Scraper</h2></header>
-      ${row('find', 'Find a comic or manga', 'Search Batcave, MangaDex and WeebCentral, then get single issues, trades or chapters.', 'data-act="scr"')}</section>
+      ${row('find', 'Find a comic or manga', 'Search Batcave, MangaDex and WeebCentral, then get single issues, trades or chapters.', 'data-act="scr"')}
+      ${row('again', 'Series you follow', 'New issues and chapters download by themselves.', 'data-act="following"')}
+      ${row('list', 'Comic Geeks reading list', 'Paste a League of Comic Geeks list and get every issue in reading order.', 'data-act="rl"')}</section>
     <section><header><h2>Free comic museums</h2></header>
       ${row('globe', 'Digital Comic Museum', 'Golden Age comics, 1930s to 1950s. Free account needed to download.', 'data-act="site" data-u="https://digitalcomicmuseum.com/"')}
       ${row('globe', 'Comic Book Plus', 'Golden and Silver Age comics, pulps and strips. Free account needed to download.', 'data-act="site" data-u="https://comicbookplus.com/"')}</section>
     <section><header><h2>Download now, no account</h2></header>${PICKS.map((p, i) => row('get', p.t, p.d, `data-act="pick" data-i="${i}"`)).join('')}</section>
     <section><header><h2>Your own libraries</h2></header>${catalogs.map((c, i) => row('server', c.name, c.url, `data-act="cat" data-i="${i}"`)).join('')}${row('plus', 'Connect a library', 'Works with Komga, Kavita, Calibre and any other OPDS server.', 'data-act="addcat"')}</section>`;
   },
+  storage() {
+    const by = Object.entries(series).map(([k, l]) => ({ k, n: l.length, size: l.reduce((a, b) => a + (b.size || 0), 0) })).sort((a, b) => b.size - a.size);
+    const total = by.reduce((a, x) => a + x.size, 0), gb = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB';
+    return title('Storage', 1) + `<p class="soft" style="padding:0 var(--pad) 14px">${books.length} books use ${gb(total)}. Biggest first.</p>
+      <div>${by.map(x => `<div class="src"><button class="item" data-act="series" data-k="${esc(x.k)}">${ic('box')}<div><b>${esc(x.k)}</b><small>${x.n} book${x.n === 1 ? '' : 's'}</small><div class="meter"><b style="width:${Math.max(1, 100 * x.size / (by[0] ? by[0].size : 1))}%"></b></div></div><span class="state" style="font-weight:600;white-space:nowrap">${gb(x.size)}</span></button></div>`).join('')}</div>`;
+  },
   feed(f) {
     if (f.err) return title(f.title, 1) + `<div class="empty"><h2>Couldn\u2019t open this</h2><p>${esc(f.err)}</p><button class="btn" data-act="retry">Try again</button>${f.cat != null ? '<button class="btn quiet" data-act="dropcat">Remove library</button>' : ''}</div>`;
     if (!f.items) return title(f.title, 1) + '<p class="empty soft">Loading</p>';
-    return title(f.title, 1) + (f.items.length ? `<div>${f.items.map((x, i) => feedRow(x, i)).join('')}</div>` : '<p class="empty soft">Nothing in here.</p>') + `<div class="btns" style="padding:16px var(--pad)">${f.next ? '<button class="btn" data-act="more">Load more</button>' : ''}${f.cat != null && stack.length === 1 ? '<button class="btn quiet" data-act="dropcat">Remove library</button>' : ''}</div>`;
+    const left = f.items.filter(x => x.dl && !have(x.file) && !(jobs[x.dl] && (jobs[x.dl].busy || jobs[x.dl].ok))).length;
+    return title(f.title, 1) + (left > 1 ? `<div class="btns" style="padding:0 var(--pad) 10px"><button class="btn hot" data-act="feedall">Download all ${left}</button></div>` : '') + (f.items.length ? `<div>${f.items.map((x, i) => feedRow(x, i)).join('')}</div>` : '<p class="empty soft">Nothing in here.</p>') + `<div class="btns" style="padding:16px var(--pad)">${f.next ? '<button class="btn" data-act="more">Load more</button>' : ''}${f.cat != null && stack.length === 1 ? '<button class="btn quiet" data-act="dropcat">Remove library</button>' : ''}</div>`;
   }
 };
 const row = (i, t, d, a) => `<div class="src"><button class="item" ${a}>${ic(i)}<div><b>${esc(t)}</b><small>${esc(d)}</small></div></button></div>`;
@@ -143,16 +153,18 @@ function info(id) {
   const b = byId[id], s = st(id); if (!b) return;
   open(`<div class="head">${cover(b)}<div><h2>${esc(b.title)}</h2><p class="soft">${b.series !== b.title ? esc(b.series) + '<br>' : ''}${s.done ? 'Finished' : s.at ? place(b) : 'Not started'}<br>${b.ext.toUpperCase()}, ${b.size > 1048576 ? Math.round(b.size / 1048576) + ' MB' : Math.ceil(b.size / 1024) + ' KB'}</p></div></div>
   ${stars(id, s.stars || 0)}<button class="btn hot wide" data-act="read" data-id="${id}">${s.at && !s.done ? 'Continue' : s.done ? 'Read again' : 'Read'}</button>
-  <div class="menu">${s.at && !s.done ? `<button data-act="restart" data-id="${id}">${ic('again')}Start from the beginning</button>` : ''}<button data-act="done" data-id="${id}">${ic(s.done ? 'again' : 'ok')}${s.done ? 'Mark as unread' : 'Mark as finished'}</button><button class="bad" data-act="ask" data-id="${id}">${ic('bin')}Delete from phone</button></div>`, 'info');
+  <div class="menu">${s.at && !s.done ? `<button data-act="restart" data-id="${id}">${ic('again')}Start from the beginning</button>` : ''}<button data-act="done" data-id="${id}">${ic(s.done ? 'again' : 'ok')}${s.done ? 'Mark as unread' : 'Mark as finished'}</button>${typeof ORDERS === 'object' ? ORDERS.button(b) : ''}<button class="bad" data-act="ask" data-id="${id}">${ic('bin')}Delete from phone</button></div>`, 'info');
+  meta(id).then(m => { const box = $('#sheet .card'); if (m && box && sheet.dataset.name === 'info' && box.querySelector(`[data-id="${id}"]`)) box.querySelector('.stars').insertAdjacentHTML('beforebegin', `<div class="meta">${metaHtml(m)}</div>`); });
 }
 function settings() {
   open(`<h2 style="font-size:36px;margin-bottom:10px">Settings</h2>
   <div class="line">Colors<span class="seg">${[['auto', 'Like phone'], ['light', 'Light'], ['dark', 'Dark']].map(([k, t]) => `<button data-act="theme" data-t="${k}" class="${set.theme === k ? 'on' : ''}" aria-pressed="${set.theme === k}">${t}</button>`).join('')}</span></div>
+  <button class="line" role="switch" aria-checked="${set.spreads !== false}" data-act="spreads"><span>Two pages side by side<small class="soft" style="display:block;font-weight:400">When the phone is sideways, or on a tablet</small></span><span class="sw"></span></button>
   <button class="line" role="switch" aria-checked="${set.everywhere}" data-act="every"><span>Find comics anywhere on the phone<small class="soft" style="display:block;font-weight:400">CBZ, CBR and CBT files</small></span><span class="sw"></span></button>
   <div class="menu"><b style="display:block;padding-top:14px">Book folders</b><p class="soft" style="font-size:14px">PDF, EPUB and ZIP files are picked up only from these, so your other documents stay out of the way.</p>
   <div class="line"><span>Comics</span><span class="soft" style="font-weight:400">Always included</span></div>
   ${set.folders.map((f, i) => `<div class="line"><span style="overflow-wrap:anywhere">${esc(f.replace('/storage/emulated/0/', ''))}</span><button class="icon" style="width:48px;display:grid" data-act="dropfolder" data-i="${i}" aria-label="Remove ${esc(f)}">${ic('x')}</button></div>`).join('')}
-  <button data-act="folders">${ic('plus')}Add a folder</button><button data-act="rescan">${ic('again')}Scan again now</button></div>${typeof UPD === 'object' ? UPD.row() : ''}`, 'settings');
+  <button data-act="folders">${ic('plus')}Add a folder</button><button data-act="rescan">${ic('again')}Scan again now</button><button data-act="storage">${ic('box')}Storage used</button></div>${typeof SYNC === 'object' ? SYNC.row() : ''}${typeof UPD === 'object' ? UPD.row() : ''}`, 'settings');
 }
 let at = null;
 function folders(path) {
@@ -192,8 +204,10 @@ async function openFeed(url) {
   const items = [...doc.getElementsByTagNameNS('*', 'entry')].map(e => {
     const L = links(e), title = kid(e, 'title') || 'Untitled', a = L.filter(l => /acquisition/.test(l.getAttribute('rel') || '') && ext(l)).sort((x, y) => ['cbz', 'cbr', 'cbt', 'pdf', 'epub'].indexOf(ext(x)) - ['cbz', 'cbr', 'cbt', 'pdf', 'epub'].indexOf(ext(y)))[0];
     const im = L.find(l => /thumbnail/.test(l.getAttribute('rel') || '')) || L.find(l => /image/.test(l.getAttribute('rel') || '')), au = [...e.children].find(c => c.localName === 'author'), go = L.find(l => /atom\+xml/.test(l.getAttribute('type') || ''));
-    const o = { title, sub: au ? kid(au, 'name') : '', img: im && abs(im.getAttribute('href')) };
-    if (a) { o.dl = abs(a.getAttribute('href')); o.file = title + '.' + ext(a); } else if (go) o.go = abs(go.getAttribute('href')); else return null;
+    const o = { title, sub: au ? kid(au, 'name') : (kid(e, 'content').length < 80 ? kid(e, 'content') : ''), img: im && abs(im.getAttribute('href')) };
+    // the Comic Scraper PC app says which series folder a comic goes in, and its real file name
+    const folder = kid(e, 'folder'), file = kid(e, 'file');
+    if (a) { o.dl = abs(a.getAttribute('href')); o.file = file || title + '.' + ext(a); if (folder) o.folder = folder; if (o.sub === '' && folder) o.sub = folder; } else if (go) o.go = abs(go.getAttribute('href')); else return null;
     return o;
   }).filter(Boolean);
   const nx = links(doc.documentElement).find(l => l.getAttribute('rel') === 'next');
@@ -205,6 +219,15 @@ async function fill(f) {
   if (stack.length && stack[stack.length - 1].a === f) render(true);
 }
 const feed = f => { push('feed', f); fill(f); };
+/* plain downloads keep going with the screen off too, with the same notification */
+let dlRun = { n: 0, ok: 0, bad: 0 };
+function dlBg() {
+  if (!Native.bgShow) return;
+  const busy = Object.values(jobs).filter(j => j.busy).length;
+  if (busy) { const now = Date.now(); if (now - (dlBg.at || 0) < 1000) return; dlBg.at = now; Native.bgShow(`Downloading \u00b7 ${busy} left`, `${dlRun.ok} of ${dlRun.n} done`, dlRun.ok + dlRun.bad, dlRun.n); return; }
+  if (dlRun.n && !(typeof SCR === 'object' && SCR.running)) { Native.bgStop(); const msg = `${dlRun.ok} downloaded${dlRun.bad ? `, ${dlRun.bad} failed` : ''}`; if (document.visibilityState === 'hidden' && Native.tell) Native.tell('Downloads finished', msg); dlRun = { n: 0, ok: 0, bad: 0 }; }
+}
+function getOne(x) { if (!Object.values(jobs).some(j => j.busy)) dlRun = { n: 0, ok: 0, bad: 0 }; dlRun.n++; dlBg.at = 0; jobs[x.dl] = { busy: true, done: 0, total: 0 }; setTimeout(dlBg); if (x.folder && Native.downloadTo) Native.downloadTo(x.dl, x.dl, x.folder, x.file); else Native.download(x.dl, x.dl, x.file); }
 
 /* ---- RAR files: opened here, stored by the phone as a plain zip so next time is instant ---- */
 let wasm, src;
@@ -233,13 +256,30 @@ document.addEventListener('error', e => {
   const b = byId[i.dataset.cover]; if (live && b && /cbr|rar/.test(b.ext) && b.size < 3e8 && !tried.has(b.id)) { tried.add(b.id); want.push(b.id); covers(); }
 }, true);
 
+/* ---- a comic's details, from the ComicInfo.xml inside it (Comic Scraper saves one) ---- */
+const METAS = {};
+function meta(id) {
+  if (!METAS[id]) METAS[id] = fetch('/meta/' + id).then(r => r.ok ? r.text() : '').then(t => {
+    if (!t) return null; const d = new DOMParser().parseFromString(t, 'application/xml'), root = d.documentElement;
+    if (!root || root.nodeName !== 'ComicInfo') return null;
+    const o = {}; for (const c of root.children) o[c.nodeName] = c.textContent.trim(); return o;
+  }).catch(() => null);
+  return METAS[id];
+}
+function metaHtml(m) {
+  if (!m) return '';
+  const who = [['Writer', m.Writer], ['Art', m.Penciller || m.Artist], ['Publisher', m.Publisher], ['Year', m.Year], ['Genre', m.Genre]].filter(([, v]) => v);
+  return (who.length ? `<dl class="facts">${who.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '') + (m.Summary ? `<p class="summary" data-act="sumall">${esc(m.Summary)}</p>` : '');
+}
+
 /* ---- reader ---- */
 let R = null;
 const MODES = { ltr: 'Left to right', rtl: 'Right to left (manga)', scroll: 'Scroll down' };
-async function read(id) {
+async function read(id, order) {
   const b = byId[id]; if (!b) return; close();
   const s = st(id); if (s.done) mark(id, { done: false, p: 0 });
-  const me = R = { b, i: s.p || 0, n: 0, mode: set.modes[b.series] || 'ltr', z: 1, x: 0, y: 0, bare: true };
+  const me = R = { b, i: s.p || 0, n: 0, mode: set.modes[b.series] || 'ltr', z: 1, x: 0, y: 0, bare: true, order: order || null };
+  if (!set.modes[b.series]) meta(id).then(m => { if (m && /righttoleft/i.test(m.Manga || '') && R === me && me.mode === 'ltr' && !me.n) me.mode = 'rtl'; });
   reader.hidden = false; reader.className = 'bare'; reader.innerHTML = '<div id="stage"></div>'; look();
   try {
     let p = await (await fetch('/pages/' + id)).json(); if (R !== me) return;
@@ -270,6 +310,19 @@ function frame() {
   <div class="chrome b"><span class="num"></span>${many ? `<input type="range" min="0" max="${R.n - 1}" step="1" aria-label="Go to page">` : ''}</div>`;
 }
 const chrome = v => { R.bare = v; reader.classList.toggle('bare', v); };
+/* two pages side by side when the phone is sideways (or on a tablet): the cover alone, then pairs;
+   a page that turns out to be wide (a double-page spread already) stays alone */
+const spreadOn = () => !!R && !R.epub && R.mode !== 'scroll' && set.spreads !== false && innerWidth > innerHeight * 1.15 && R.n > 2;
+function slots() {
+  const W = R.wide || (R.wide = new Set()), key = R.n + ':' + [...W].join(',');
+  if (R.slotsKey === key) return R.slots;
+  const out = [[0]];
+  for (let i = 1; i < R.n;) { if (W.has(i) || i + 1 >= R.n || W.has(i + 1)) out.push([i++]); else { out.push([i, i + 1]); i += 2; } }
+  R.slots = out; R.slotsKey = key; return out;
+}
+const slotOf = i => { const S = slots(), k = Math.floor(i); const f = S.findIndex(s => s.includes(k)); return f < 0 ? 0 : f; };
+const atLast = () => R.sp ? slotOf(R.i) === slots().length - 1 : R.i >= R.n - 1;
+const posOf = p => p.dataset.s != null ? p.dataset.s - slotOf(R.i) : p.dataset.i - R.i;
 const src1 = i => `/page/${R.b.id}/${i}`;
 const dirn = () => R.mode === 'rtl' ? -1 : 1;
 function show(first) {
@@ -291,8 +344,20 @@ function show(first) {
     const near = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && !e.target.src) e.target.src = src1(e.target.dataset.i); }), { root: roll, rootMargin: '250% 0px' }); im.forEach(m => near.observe(m));
     let q; roll.onscroll = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; if (R !== me || !roll.isConnected) return; const r = document.elementFromPoint(innerWidth / 2, innerHeight * .4); const m = r && r.dataset.i != null ? r : im.find(k => k.getBoundingClientRect().bottom > innerHeight * .4); if (m && +m.dataset.i !== R.i) { R.i = +m.dataset.i; keep(); } if (R.i === R.n - 1 && roll.scrollTop + roll.clientHeight >= roll.scrollHeight - 4 && im[R.n - 1].complete && im[R.n - 1].src) keep(true); }); };
     roll.onclick = () => chrome(!R.bare);
+  } else if ((R.sp = spreadOn())) {
+    const S = slots(), c = slotOf(R.i), old = {}; R.i = S[c][0];
+    g.querySelectorAll('.pg').forEach(p => old[p.dataset.k || ''] = p);
+    for (const k of [c - 1, c, c + 1, c + 2]) { if (k < 0 || k >= S.length) continue; const key = S[k].join('-'); let p = old[key]; delete old[key];
+      if (!p) { p = document.createElement('div'); p.className = 'pg two'; p.dataset.k = key; p.innerHTML = `<div class="sp${R.mode === 'rtl' ? ' rtl' : ''}${S[k].length === 1 ? ' one' : ''}"></div>`; const box = p.firstChild;
+        for (const i of S[k]) { const m = new Image(); m.alt = `Page ${i + 1}`; m.draggable = false; m.dataset.i = i;
+          m.onload = () => { if (m.naturalWidth > m.naturalHeight * 1.15 && S[k].length > 1 && !R.wide.has(i)) { R.wide.add(i); show(); } };
+          m.src = src1(i); box.append(m); }
+        g.append(p); }
+      p.dataset.i = S[k][0]; p.dataset.s = k;
+      p.style.transition = ''; p.style.transform = `translateX(${(k - c) * dirn() * 100}%)`; const z = p.firstChild; z.style.transition = ''; z.style.transform = ''; }
+    Object.values(old).forEach(p => p.remove());
   } else {
-    const old = {}; g.querySelectorAll('.pg').forEach(p => old[p.dataset.i] = p);
+    const old = {}; g.querySelectorAll('.pg:not(.two)').forEach(p => old[p.dataset.i] = p); g.querySelectorAll('.pg.two').forEach(p => p.remove());
     for (const i of [R.i - 1, R.i, R.i + 1, R.i + 2]) { if (i < 0 || i >= R.n) continue; let p = old[i]; delete old[i];
       if (!p) { p = document.createElement('div'); p.className = 'pg'; p.dataset.i = i; p.innerHTML = '<div class="wait">Loading</div>'; const m = new Image(); m.alt = `Page ${i + 1}`; m.draggable = false; m.onload = () => p.querySelector('.wait')?.remove(); m.onerror = () => { p.querySelector('.wait').textContent = 'This page is damaged.'; m.hidden = true; }; m.src = src1(i); p.append(m); g.append(p); }
       p.style.transition = ''; p.style.transform = `translateX(${(i - R.i) * dirn() * 100}%)`; const m = p.querySelector('img'); m.style.transition = ''; m.style.transform = ''; }
@@ -301,31 +366,41 @@ function show(first) {
   keep();
 }
 function keep(end) {
-  const i = R.i, last = end || !R.epub && R.mode !== 'scroll' && i >= R.n - 1;
+  const i = R.i, last = end || !R.epub && R.mode !== 'scroll' && atLast();
   mark(R.b.id, { p: i, n: R.n, at: Date.now(), done: !!(last && R.n > 1) || !!R.fin }); if (last) R.fin = true;
-  const n = $('.num'); if (n) n.textContent = `${R.epub ? 'Chapter' : 'Page'} ${Math.floor(i) + 1} of ${R.n}`;
+  const pair = R.sp && slots()[slotOf(i)], n = $('.num');
+  if (n) n.textContent = pair && pair.length > 1 ? `Pages ${pair[0] + 1}\u2013${pair[1] + 1} of ${R.n}` : `${R.epub ? 'Chapter' : 'Page'} ${Math.floor(i) + 1} of ${R.n}`;
   const r = $('.chrome input'); if (r) { r.value = Math.floor(i); r.style.setProperty('--p', 100 * Math.floor(i) / (R.n - 1) + '%'); }
 }
 const pages = () => [...reader.querySelectorAll('.pg')];
-function slide(px, smooth) { for (const p of pages()) { p.style.transition = smooth ? 'transform .22s cubic-bezier(.2,.8,.2,1)' : ''; p.style.transform = `translateX(calc(${(p.dataset.i - R.i) * dirn() * 100}% + ${px}px))`; } }
+function slide(px, smooth) { for (const p of pages()) { p.style.transition = smooth ? 'transform .22s cubic-bezier(.2,.8,.2,1)' : ''; p.style.transform = `translateX(calc(${posOf(p) * dirn() * 100}% + ${px}px))`; } }
 let anim;
 function turn(d) {
-  if (!R || !R.n || $('.over')) return; if (anim) { clearTimeout(anim); anim = 0; show(); }
+  if (!R || !R.n) return;
+  if ($('.over')) { if ($('.over.end') && R.fin) { if (d > 0 && R.next) return read(R.next.id, R.order); if (d < 0) { $('.over.end').remove(); return slide(0, true); } } return; } if (anim) { clearTimeout(anim); anim = 0; show(); }
+  if (R.sp && !R.epub && R.mode !== 'scroll') {
+    const S = slots(), t = slotOf(R.i) + d; if (t < 0) return slide(0, true); if (t >= S.length) return finish();
+    R.i = S[t][0]; chrome(true); slide(0, true); const me = R; anim = setTimeout(() => { anim = 0; if (R === me) show(); }, 225); keep(); return;
+  }
   const t = Math.floor(R.i) + d; if (t < 0) return slide(0, true); if (t >= R.n) return finish();
   if (R.epub) { R.i = t; return show(); }
   if (R.mode === 'scroll') return $('#roll').scrollBy({ top: d * innerHeight * .85, behavior: 'smooth' });
   R.i = t; chrome(true); slide(0, true); const me = R; anim = setTimeout(() => { anim = 0; if (R === me) show(); }, 225); keep();
 }
 function finish() {
-  if ($('.over')) return; mark(R.b.id, { done: true }); R.fin = true; slide(0, true); const n = nextIn(R.b);
-  reader.insertAdjacentHTML('beforeend', `<div class="over"><div dir="ltr"><h2>The end</h2><p class="soft">What did you think of ${esc(R.b.title)}?</p>${stars(R.b.id, st(R.b.id).stars || 0)}${n ? `<div class="next">${cover(n)}<div><p class="soft">Next up</p><b>${esc(n.title)}</b></div></div><button class="btn hot wide" data-act="read" data-id="${n.id}">Read next</button>` : ''}<button class="btn quiet wide" data-act="leave">Back to ${tab === 'home' ? 'home' : 'library'}</button></div></div>`);
+  if ($('.over')) return; mark(R.b.id, { done: true }); R.fin = true; slide(0, true);
+  const n = R.next = (R.order && typeof ORDERS === 'object' ? ORDERS.next(R.order, R.b) : null) || nextIn(R.b), o = R.order && typeof ORDERS === 'object' && ORDERS.list().find(x => x.id === R.order);
+  reader.insertAdjacentHTML('beforeend', `<div class="over end"><div dir="ltr"><h2>The end</h2><p class="soft">What did you think of ${esc(R.b.title)}?</p>${stars(R.b.id, st(R.b.id).stars || 0)}${n ? `<div class="next">${cover(n)}<div><p class="soft">Next up${o ? ' in ' + esc(o.name) : ''}</p><b>${esc(n.title)}</b></div></div><button class="btn hot wide" data-act="read" data-id="${n.id}" ${R.order ? `data-o="${esc(R.order)}"` : ''}>Next: ${esc(n.title)}</button><p class="soft hint">Or turn the page again.</p>` : ''}<button class="btn quiet wide" data-act="leave">Back to ${tab === 'home' ? 'home' : 'library'}</button></div></div>`);
+  const ov = $('.over.end'); let x0 = null;                          // swiping on the end card goes on too
+  ov.addEventListener('pointerdown', e => { x0 = e.clientX; });
+  ov.addEventListener('pointerup', e => { if (x0 === null) return; const dx = (e.clientX - x0) * dirn(); x0 = null; if (dx < -60 && R && R.next) read(R.next.id, R.order); else if (dx > 60) { ov.remove(); slide(0, true); } });
 }
 function leave() { R = null; anim = clearTimeout(anim); reader.hidden = true; reader.innerHTML = ''; flush(); look(); render(true); covers(); }
 
 /* touch: swipe to turn, pinch or double-tap to zoom, edges turn, middle shows controls */
 {
   const pt = new Map(); let g0 = null, moved = false, lastTap = 0, tapT = 0;
-  const img = () => reader.querySelector(`.pg[data-i="${R.i}"] img`);
+  const img = () => { const p = reader.querySelector(`.pg[data-i="${R.i}"]`); return p && (p.querySelector('.sp') || p.querySelector('img')); };
   const clamp = () => { const w = innerWidth, h = innerHeight; R.x = Math.min(0, Math.max(w - w * R.z, R.x)); R.y = Math.min(0, Math.max(h - h * R.z, R.y)); };
   const paint = s => { const m = img(); if (m) { m.style.transition = s ? 'transform .22s cubic-bezier(.2,.8,.2,1)' : ''; m.style.transform = `translate(${R.x}px,${R.y}px) scale(${R.z})`; } };
   const zoom = (z, cx, cy) => { z = Math.min(6, Math.max(1, z)); R.x = cx - (cx - R.x) * z / R.z; R.y = cy - (cy - R.y) * z / R.z; R.z = z; clamp(); };
@@ -336,7 +411,7 @@ function leave() { R = null; anim = clearTimeout(anim); reader.hidden = true; re
     if (!R || !pt.has(e.pointerId) || !g0) return; pt.set(e.pointerId, { x: e.clientX, y: e.clientY }); const p = [...pt.values()];
     if (p.length > 1) { moved = true; g0.two = true; const cx = (p[0].x + p[1].x) / 2, cy = (p[0].y + p[1].y) / 2, d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); if (g0.cx != null) { R.x += cx - g0.cx; R.y += cy - g0.cy; } g0.cx = cx; g0.cy = cy; slide(0); zoom(g0.z * d / g0.d, cx, cy); return paint(); }
     const dx = p[0].x - g0.x, dy = p[0].y - g0.y; if (!moved && Math.hypot(dx, dy) < 9) return; moved = true;
-    if (R.z > 1.01) { R.x = g0.ox + dx; R.y = g0.oy + dy; clamp(); paint(); } else { const d = dx * dirn(), wall = d > 0 && R.i === 0 || d < 0 && R.i === R.n - 1; slide(wall ? dx * .3 : dx); g0.dx = dx; }
+    if (R.z > 1.01) { R.x = g0.ox + dx; R.y = g0.oy + dy; clamp(); paint(); } else { const d = dx * dirn(), wall = d > 0 && R.i === 0 || d < 0 && atLast(); slide(wall ? dx * .3 : dx); g0.dx = dx; }
   });
   const up = e => {
     if (!pt.delete(e.pointerId) || !R) return; if (pt.size) return start();
@@ -350,19 +425,27 @@ function leave() { R = null; anim = clearTimeout(anim); reader.hidden = true; re
   };
   reader.addEventListener('pointerup', up); reader.addEventListener('pointercancel', up);
 }
+addEventListener('resize', () => { if (R && R.n && !R.epub && R.mode !== 'scroll' && !$('.over') && spreadOn() !== !!R.sp) show(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') LB.back(); if (!R || e.target.type === 'range') return; if (e.key === 'ArrowRight') turn(dirn()); if (e.key === 'ArrowLeft') turn(-dirn()); });
 reader.addEventListener('input', e => { if (e.target.type !== 'range') return; const i = +e.target.value; e.target.style.setProperty('--p', 100 * i / (R.n - 1) + '%'); $('.num').textContent = `${R.epub ? 'Chapter' : 'Page'} ${i + 1} of ${R.n}`; });
 reader.addEventListener('change', e => { if (e.target.type !== 'range') return; R.i = +e.target.value; R.fin = false; show(); });
 
 /* ---- taps ---- */
 const act = {
-  tab: d => { stack = []; tab = d.t; render(); }, back: pop, settings, access: () => Native.askAccess(), folders: () => folders(), cd: d => folders(d.p), info: d => info(d.id), read: d => read(d.id), leave, series: d => push('series', d.k),
+  tab: d => { stack = []; tab = d.t; render(); }, back: pop, settings, access: () => Native.askAccess(), folders: () => folders(), cd: d => folders(d.p), info: d => info(d.id), read: d => read(d.id, d.o), leave, series: d => push('series', d.k),
   filter: d => { filter = d.f; render(true); }, unread: () => { tab = 'library'; filter = 'new'; render(); }, group: () => { set.group = set.group === 'series' ? 'all' : 'series'; saveSet(); render(true); },
   rate: (d, el) => { const n = +d.n, v = st(d.id).stars === n ? 0 : n; mark(d.id, { stars: v }); const box = el.closest('.stars'); box.outerHTML = stars(d.id, v).replace('"stars"', '"stars pop"'); if (!R) render(true); },
   restart: d => { mark(d.id, { p: 0 }); read(d.id); }, done: d => { const s = st(d.id); mark(d.id, s.done ? { done: false, p: 0, at: 0 } : { done: true, at: s.at || Date.now() }); close(); render(true); },
   ask: d => open(`<h2>Delete ${esc(byId[d.id].title)}?</h2><p class="soft" style="margin:10px 0 18px">The file will be removed from your phone for good. Your rating is kept.</p><div class="btns"><button class="btn" data-act="del" data-id="${d.id}">Delete</button><button class="btn quiet" data-act="info" data-id="${d.id}">Keep it</button></div>`),
   del: d => { close(); if (Native.remove(d.id)) { set.list = set.list.filter(b => b.id !== d.id); saveSet(); shelve(set.list); toast('Deleted'); render(true); } else toast('Couldn\u2019t delete that file.'); },
-  theme: d => { set.theme = d.t; saveSet(); look(); settings(); }, every: () => { set.everywhere = !set.everywhere; saveSet(); settings(); rescan(); },
+  theme: d => { set.theme = d.t; saveSet(); look(); settings(); },
+  spreads: () => { set.spreads = set.spreads === false; saveSet(); settings(); },
+  storage: () => { close(); push('storage', {}); },
+  sumall: (d, el) => el.classList.toggle('all'),
+  sermenu: d => { const l = series[d.k]; if (!l) return; const all = l.every(b => st(b.id).done);
+    open(`<h2>${esc(d.k)}</h2><p class="soft" style="margin:6px 0 10px">${l.length} books, ${l.filter(b => st(b.id).done).length} read</p><div class="menu">${all ? '' : `<button data-act="serall" data-k="${esc(d.k)}" data-v="1">${ic('ok')}Mark all as read</button>`}${l.some(b => st(b.id).done || st(b.id).at) ? `<button data-act="serall" data-k="${esc(d.k)}" data-v="0">${ic('again')}Mark all as unread</button>` : ''}${typeof ORDERS === 'object' ? `<button data-act="serorder" data-k="${esc(d.k)}">${ic('list')}Make a reading order from this series</button>` : ''}</div>`, 'series'); },
+  serall: d => { const l = series[d.k] || [], v = d.v === '1'; for (const b of l) mark(b.id, v ? { done: true, at: st(b.id).at || Date.now() } : { done: false, p: 0, at: 0 }); flush(); close(); toast(v ? `Marked ${l.length} as read` : `Marked ${l.length} as unread`); render(true); },
+  serorder: d => { const l = series[d.k] || []; close(); act.ordnew(); setTimeout(() => { const f = $('#ordform'); if (f) { f.n.value = d.k; f.dataset.keys = JSON.stringify(l.map(ORDERS.keyOf)); } }, 30); }, every: () => { set.everywhere = !set.everywhere; saveSet(); settings(); rescan(); },
   dropfolder: d => { set.folders.splice(+d.i, 1); saveSet(); settings(); rescan(); }, usefolder: () => { if (!set.folders.includes(at)) set.folders.push(at); saveSet(); close(); toast('Folder added'); rescan(); }, rescan: () => { close(); toast('Scanning'); rescan(); },
   mode: () => open(`<h2 style="margin-bottom:8px">Reading direction</h2><p class="soft">Remembered for ${esc(R.b.series)}.</p><div class="menu">${Object.entries(MODES).map(([k, t]) => `<button data-act="setmode" data-m="${k}" aria-pressed="${R.mode === k}"><span style="flex:1">${t}</span>${R.mode === k ? ic('ok') : ''}</button>`).join('')}</div>`),
   setmode: d => { R.mode = set.modes[R.b.series] = d.m; saveSet(); close(); frame(); show(); },
@@ -370,7 +453,8 @@ const act = {
   addcat: () => open(`<h2>Connect a library</h2><p class="soft" style="margin-top:8px">Paste the OPDS address from your server\u2019s settings.</p><form id="cat"><label class="field">Address<input name="url" type="url" inputmode="url" placeholder="http://192.168.1.20:25600/opds/v1.2/catalog" required></label><label class="field">Name<input name="name" placeholder="Home server"></label><label class="field">User name, if it has one<input name="user" autocomplete="off" autocapitalize="off"></label><label class="field">Password<input name="pass" type="password" autocomplete="off"></label><button class="btn hot wide" style="margin-top:20px">Connect</button></form>`),
   dropcat: () => { catalogs.splice(stack[0].a.cat, 1); Native.save('catalogs', JSON.stringify(catalogs)); stack = []; render(); toast('Library removed'); },
   retry: () => { const f = stack[stack.length - 1].a; f.err = null; render(); fill(f); }, more: () => fill(stack[stack.length - 1].a),
-  feeditem: d => { const f = stack[stack.length - 1].a, x = f.items[d.i]; if (x.go) return feed({ title: x.title, url: x.go }); const j = jobs[x.dl]; if (j && j.busy) return; if (have(x.file)) return toast('Already in your library'); jobs[x.dl] = { busy: true, done: 0, total: 0 }; Native.download(x.dl, x.dl, x.file); render(true); }
+  feeditem: d => { const f = stack[stack.length - 1].a, x = f.items[d.i]; if (x.go) return feed({ title: x.title, url: x.go }); const j = jobs[x.dl]; if (j && j.busy) return; if (have(x.file)) return toast('Already in your library'); getOne(x); render(true); },
+  feedall: () => { const f = stack[stack.length - 1].a; let n = 0; for (const x of f.items) if (x.dl && !have(x.file) && !(jobs[x.dl] && (jobs[x.dl].busy || jobs[x.dl].ok))) { getOne(x); n++; } toast(`Downloading ${n}`); render(true); }
 };
 /* bottom sheets close when you swipe them down, or swipe on the dimmed part around them */
 (() => {
@@ -410,9 +494,9 @@ window.LB = {
     if (n === 'access') { render(); rescan(); } if (n === 'night') look(); if (n === 'key') turn(d);
     if (n === 'http') { const c = calls[d.req]; delete calls[d.req]; if (c) d.ok ? c.ok(d.text) : c.no(d.text); }
     const j = jobs[d && d.req], here = () => { const c = stack[stack.length - 1]; if (!R && c && c.s === 'feed') render(true); };
-    if (n === 'progress' && j) { j.done = d.done; j.total = d.total; here(); }
-    if (n === 'downloaded') { if (j) { j.busy = false; j.ok = true; toast('Added to your library'); } rescan(); here(); }
-    if (n === 'failed' && j) { j.busy = false; j.why = d.why; here(); }
+    if (n === 'progress' && j) { j.done = d.done; j.total = d.total; here(); dlBg(); }
+    if (n === 'downloaded') { if (j) { j.busy = false; j.ok = true; dlRun.ok++; dlBg.at = 0; dlBg(); if (dlRun.n < 2) toast('Added to your library'); } if (!Object.values(jobs).some(x => x.busy) || dlRun.ok % 10 === 0) rescan(); here(); }
+    if (n === 'failed' && j) { j.busy = false; j.why = d.why; dlRun.bad++; dlBg.at = 0; dlBg(); here(); }
   }
 };
 look();

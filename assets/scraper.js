@@ -13,7 +13,13 @@ const SCR = {
   results: null, searching: false, problems: [], queue: [], running: false, stop: false, note: '', cur: null
 };
 const SITES = ['Batcave', 'MangaDex', 'WeebCentral'];
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* the page's own timers slow to a crawl with the screen off, so waits also ask the phone (Native.later) */
+const LATER = {}; let lreq = 0;
+const sleep = ms => new Promise(r => {
+  const t = setTimeout(done, ms), id = 'l' + ++lreq;
+  function done() { clearTimeout(t); delete LATER[id]; r(); }
+  if (window.Native && Native.later && ms >= 50) { LATER[id] = done; Native.later(id, ms); }
+});
 const errText = e => (e && e.message) || String(e || 'Something went wrong.');
 
 /* ---- answers from the phone ---- */
@@ -113,6 +119,21 @@ const BC = {
     let limit = null;
     if (range) limit = Number(range[2]) - Number(range[1]) + 1; else if (total) limit = Math.min(Number(total[1]), 10);
     return limit !== null && limit >= 0 ? out.slice(0, limit) : out;
+  },
+  meta: () => {
+    // "Publisher: DC Comics", "Writer: Geoff Johns"... in whatever list the page uses, plus its description
+    const txt = el => (el && el.textContent || '').replace(/\s+/g, ' ').trim(), out = {};
+    const want = { publisher: /^publisher/i, writer: /^(writers?|authors?|script|story)\b/i, artist: /^(artists?|pencil(l)?ers?|pencils|art|illustrat\w*)\b/i, year: /^(year|released?|published|date|start)/i, genre: /^(genres?|tags?|categor\w*)\b/i };
+    for (const el of document.querySelectorAll('li, tr, dt, dd, p, div, span')) {
+      if (el.children.length > 8) continue;
+      const t = txt(el); if (!t || t.length > 240) continue;
+      const m = t.match(/^([A-Za-z ()/]{3,24}?)\s*:\s*(.+)$/); if (!m) continue;
+      for (const [k, re] of Object.entries(want)) if (!out[k] && re.test(m[1].trim())) out[k] = m[2].trim().slice(0, 200);
+    }
+    const ps = [...document.querySelectorAll('[class*="desc"], [class*="summary"], [itemprop="description"], article p, .content p')].map(txt).filter(t => t.length > 80 && t.length < 3000 && !/reader|chapter/i.test(t.slice(0, 20)));
+    const og = document.querySelector('meta[property="og:description"], meta[name="description"]');
+    out.summary = ps.sort((a, b) => b.length - a.length)[0] || (og && og.content || '').trim();
+    return out;
   },
   hasLinks: () => !!document.querySelector('a[href*="/reader/"]'),
   links: () => [...document.querySelectorAll('a[href*="/reader/"]')].map(a => [a.textContent.replace(/\s+/g, ' ').trim(), a.href]).filter(([t]) => t && !/^(start|continue|read)\b/i.test(t)),
@@ -330,14 +351,26 @@ async function openSeries(r) {
   const S = { src: r.src, title: r.title || '', r, items: null, err: '', what: 'issues', every: false, from: '1', to: '1', dir: '' };
   push('scrseries', S);
   try {
+    await loadSeries(S);
+    const nums = S.items.filter(x => x.kind === S.what && x.num !== null).map(x => x.num);
+    if (nums.length) { S.from = String(Math.floor(Math.min(...nums))); S.to = String(Math.floor(Math.max(...nums))); }
+    markHave(S);
+  } catch (e) { S.err = errText(e); }
+  note(''); here();
+}
+/** Reads a series' list (and details) from its site into S: title, items, meta, dir, url. */
+async function loadSeries(S) {
+  const r = S.r;
+  {
     if (r.src === 'Batcave') {
       let url = r.url;
       if (!url && r.reader) {
         url = await withSite(async () => { await sGo(r.reader); await sUntil(BC.ready); return (await sEval(BC.readerLinks, r.sid)).series; });
         if (!url) throw new Error('Couldn\u2019t find the series page for that reader link.');
       }
-      const { links, title: t } = await bcSeriesLinks(url);
+      const { links, title: t, meta } = await bcSeriesLinks(url);
       if (!S.title) S.title = t || 'Comic';
+      S.url = url.split('#')[0]; S.meta = meta || {};
       S.items = bcItems(links, S.title);
       S.hasTrades = S.items.some(x => x.kind === 'trade');
       S.what = S.items.some(x => x.kind === 'issue') ? 'issues' : S.hasTrades ? 'trades' : 'issues';
@@ -346,22 +379,26 @@ async function openSeries(r) {
       let id = r.id, prefer = [], lang = 'en';
       if (!id) { const c = (await mdGet(`/chapter/${r.chapterId}`, { 'includes[]': ['manga', 'scanlation_group'] })).data, rel = c.relationships || [];
         id = (rel.find(x => x.type === 'manga') || {}).id; prefer = rel.filter(x => x.type === 'scanlation_group').map(x => x.id); lang = c.attributes.translatedLanguage || 'en'; }
-      if (!S.title) S.title = mdTitle((await mdGet('/manga/' + id)).data.attributes);
+      const md = (await mdGet('/manga/' + id, { 'includes[]': ['author', 'artist'] })).data, at = md.attributes || {}, who = t => (md.relationships || []).filter(x => x.type === t && x.attributes).map(x => x.attributes.name);
+      if (!S.title) S.title = mdTitle(at);
+      S.url = 'https://mangadex.org/title/' + id; S.r = Object.assign({}, r, { id });
+      S.meta = { writer: who('author').join(', '), artist: who('artist').join(', '), year: at.year ? String(at.year) : '', summary: ((at.description || {}).en || '').slice(0, 3000), genre: (at.tags || []).map(t => ((t.attributes || {}).name || {}).en).filter(Boolean).slice(0, 8).join(', '), manga: true };
       S.items = (await mdChapters(id, lang, prefer)).map(c => chapterItem(S.title, c, 'MangaDex'));
       if (!S.items.length) throw new Error('MangaDex has no readable English chapters for this one (some are only on other sites).');
     } else {
       let id = r.id;
       if (!id) { const m = (await wcText('/chapters/' + r.chapterId)).match(new RegExp(`/series/(${ULID})/`)); if (!m) throw new Error('Couldn\u2019t find the series for that chapter.'); id = m[1]; }
-      if (!S.title) { const h = parse(await wcText('/series/' + id)).querySelector('h1'); S.title = h ? h.textContent.trim() : 'Manga'; }
+      const page = parse(await wcText('/series/' + id)), h = page.querySelector('h1');
+      if (!S.title) S.title = h ? h.textContent.trim() : 'Manga';
+      S.url = WC + '/series/' + id; S.r = Object.assign({}, r, { id });
+      const facts = {}; for (const li of page.querySelectorAll('li')) { const t = li.textContent.replace(/\s+/g, ' ').trim(), m = t.match(/^(Authors?|Tags?|Type|Released)\s*\(?s?\)?\s*:\s*(.+)$/i); if (m) facts[m[1].toLowerCase().replace(/s$/, '')] = m[2].trim(); }
+      const desc = [...page.querySelectorAll('li p, p')].map(p => p.textContent.trim()).sort((a, b) => b.length - a.length)[0] || '';
+      S.meta = { writer: facts.author || '', year: facts.released || '', genre: facts.tag || '', summary: desc.slice(0, 3000), manga: !/manhwa|manhua|webtoon/i.test(facts.type || '') };
       S.items = (await wcChapters(id)).map(c => chapterItem(S.title, c, 'WeebCentral'));
       if (!S.items.length) throw new Error('WeebCentral shows no chapters for this series.');
     }
-    S.dir = fileSafe(S.title);
-    const nums = S.items.filter(x => x.kind === S.what && x.num !== null).map(x => x.num);
-    if (nums.length) { S.from = String(Math.floor(Math.min(...nums))); S.to = String(Math.floor(Math.max(...nums))); }
-    markHave(S);
-  } catch (e) { S.err = errText(e); }
-  note(''); here();
+    S.dir = S.dir || fileSafe(S.title);
+  }
 }
 function chapterItem(name, c, src) {
   const n = chNum(c), N = fileSafe(name);
@@ -386,7 +423,7 @@ const bcSeriesLinks = url => withSite(async () => {
     if (!changed) break;
   }
   if (!found.size) throw new Error('Batcave shows no issues for this series.');
-  return { links: [...found].map(([h, t]) => [t, h]), title: await sEval(BC.title).catch(() => '') };
+  return { links: [...found].map(([h, t]) => [t, h]), title: await sEval(BC.title).catch(() => ''), meta: await sEval(BC.meta).catch(() => ({})) };
 });
 function markHave(S) {
   let names = []; try { names = JSON.parse(Native.comicsIn(S.dir) || '[]'); } catch (e) { /* none yet */ }
@@ -405,12 +442,12 @@ function chosen(S) {
   }
   return l;
 }
-function queue(S, list) {
+function queue(S, list, quiet) {
   let added = 0;
   for (const x of list) { if (x.st === 'have' || x.st === 'done' || x.st === 'wait' || x.st === 'pages' || x.st === 'saving') continue;
     x.st = 'wait'; x.why = ''; x.done = x.total = 0; SCR.queue.push({ S, x }); added++; }
-  if (!added) return toast(list.length ? 'Those are already in your library.' : 'Nothing matches those numbers.');
-  toast(`${added} added to the download list`); here(); work();
+  if (!added) return quiet ? null : toast(list.length ? 'Those are already in your library.' : 'Nothing matches those numbers.');
+  if (!quiet) toast(`${added} added to the download list`); here(); work();
 }
 async function pagesFor(S, x) {
   if (S.src === 'MangaDex') return { pages: await mdPages(x.id), browser: false };
@@ -444,15 +481,47 @@ const bcReaderPages = reader => withSite(async () => {
   return [...found].sort((a, b) => a[0] - b[0]).map(e => e[1]);
 });
 const SG = {};
+/** The comic's details in ComicInfo.xml, the format comic readers (Longbox included) look for. */
+const xq = s => String(s).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+function comicInfo(S, x, pages) {
+  const m = Object.assign({}, S.meta, x.meta), base = (x.meta && x.meta.series) || S.title, name = String(base).replace(/\s*\((\d{4})[^)]*\)\s*$/, ''), y = (String(base).match(/\((\d{4})/) || String(m.year || '').match(/(\d{4})/) || [])[1];
+  const f = [['Series', name]];
+  if (x.meta && x.meta.number) f.push(['Number', String(x.meta.number)]);
+  if (x.kind === 'issue' || x.kind === 'chapter') { if (x.num !== null && x.num !== undefined) f.push(['Number', String(x.num)]); }
+  else if (x.kind === 'annual') f.push(['Series', name + ' Annual'], ['Number', String(x.num ?? '')]);
+  else f.push(['Title', x.label], ['Format', x.kind === 'trade' ? 'TPB' : 'Special']);
+  if (x.kind === 'chapter' && x.label && !/^chapter\s/i.test(x.label)) f.push(['Title', x.label]);
+  if (y) f.push(['Volume', y], ['Year', y]);
+  if (m.publisher) f.push(['Publisher', m.publisher]);
+  if (m.writer) f.push(['Writer', m.writer]);
+  if (m.artist) f.push(['Penciller', m.artist]);
+  if (m.genre) f.push(['Genre', m.genre]);
+  if (m.summary) f.push(['Summary', m.summary]);
+  if (S.url) f.push(['Web', S.url]);
+  f.push(['PageCount', String(pages)], ['LanguageISO', 'en']);
+  if (m.manga) f.push(['Manga', 'YesAndRightToLeft']);
+  f.push(['Notes', 'Saved by Longbox Comic Scraper from ' + S.src]);
+  const seen = new Set(), rows = f.filter(([k]) => !seen.has(k) && seen.add(k));      // first of each field wins
+  return '<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n' + rows.map(([k, v]) => `  <${k}>${xq(v)}</${k}>`).join('\n') + '\n</ComicInfo>\n';
+}
 function save(S, x, got) {
   return new Promise(ok => {
     const r = 'g' + ++sreq; SG[r] = { x, ok };
-    Native.grab(r, JSON.stringify({ dir: S.dir, name: x.file, pages: got.pages, refs: got.refs, ref: got.ref, browser: got.browser }));
+    Native.grab(r, JSON.stringify({ dir: S.dir, name: x.file, pages: got.pages, refs: got.refs, ref: got.ref, browser: got.browser, info: comicInfo(S, x, got.pages.length) }));
   });
+}
+/* the notification that keeps downloads going with the screen off */
+const BGN = { saved: 0, failed: 0 };
+function bgTick() {
+  if (!SCR.running || !window.Native || !Native.bgShow) return;
+  const now = Date.now(); if (now - (bgTick.at || 0) < 1000) { clearTimeout(bgTick.t); bgTick.t = setTimeout(bgTick, 1100); return; } bgTick.at = now;
+  const run = SCR.queue, done = run.filter(q => ['done', 'failed', 'have'].includes(q.x.st)).length, cur = run.find(q => q.x.st === 'saving') || run.find(q => q.x.st === 'pages');
+  const left = run.filter(q => ['wait', 'pages', 'saving'].includes(q.x.st)).length;
+  Native.bgShow(`Downloading comics \u00b7 ${left} left`, cur ? `${cur.S.title} ${cur.x.label}${cur.x.st === 'saving' && cur.x.total ? ' \u00b7 ' + Math.round(100 * cur.x.done / cur.x.total) + '%' : ''}` : '', done, run.length);
 }
 async function work() {
   if (SCR.running) return;
-  SCR.running = true; SCR.stop = false; Native.keepAwake(true);
+  SCR.running = true; SCR.stop = false; Native.keepAwake(true); BGN.saved = BGN.failed = 0; bgTick();
   const saving = new Set();
   try {
     for (let j; !SCR.stop && (j = SCR.queue.find(q => q.x.st === 'wait'));) {
@@ -463,13 +532,20 @@ async function work() {
         x.st = 'saving'; x.done = 0; x.total = got.pages.length; note(''); here();
         const p = save(S, x, got).then(() => saving.delete(p)); saving.add(p);   // the next one's pages are found meanwhile
         while (saving.size >= 2) await Promise.race(saving);
-      } catch (e) { x.st = 'failed'; x.why = errText(e); here(); }
+      } catch (e) { x.st = 'failed'; x.why = errText(e); BGN.failed++; here(); }
+      bgTick();
     }
     await Promise.all(saving);
   } finally {
     for (const q of SCR.queue) if (q.x.st === 'wait') q.x.st = '';
     SCR.queue = SCR.queue.filter(q => ['pages', 'saving'].includes(q.x.st));
     SCR.running = false; SCR.cur = null; note(''); Native.keepAwake(false); showSite(false); rescan(); here();
+    if (Native.bgStop) Native.bgStop();
+    if (BGN.saved || BGN.failed) {
+      const msg = `${BGN.saved} comic${BGN.saved === 1 ? '' : 's'} saved${BGN.failed ? `, ${BGN.failed} didn\u2019t download` : ''}`;
+      if (document.visibilityState === 'hidden' && Native.tell) Native.tell('Downloads finished', msg); else toast(msg);
+    }
+    if (typeof FOLLOW === 'object') FOLLOW.idle();
   }
 }
 
@@ -477,7 +553,7 @@ async function work() {
 let painted = 0;
 function here() {
   const c = stack[stack.length - 1];
-  if (R || !c || !['scr', 'scrseries'].includes(c.s)) return;
+  if (R || !c || !['scr', 'scrseries', 'following', 'rl', 'rlplan'].includes(c.s)) return;
   const now = Date.now(); if (now - painted < 200) { clearTimeout(here.t); here.t = setTimeout(here, 220); return; }
   painted = now;
   const f = document.activeElement, keep = f && f.name && f.closest && f.closest('form') ? { n: f.name, v: f.value, s: f.selectionStart } : null;
@@ -505,7 +581,7 @@ Object.assign(screens, {
     const items = list.map(x => { const st = x.st ? STATE[x.st] : '', pct = x.st === 'saving' && x.total ? Math.round(100 * x.done / x.total) : 0;
       const sub = [st + (x.st === 'saving' ? ' ' + pct + '%' : ''), x.why, x.hrefs && x.hrefs.length > 1 ? x.hrefs.length + ' parts, saved as one' : ''].filter(Boolean).join(' \u00b7 ');
       return `<div class="src"><button class="item" data-act="scrone" data-f="${esc(x.file)}"><div><b>${esc(x.label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${x.st === 'saving' ? `<div class="meter"><b style="width:${pct}%"></b></div>` : ''}</div><span class="state">${x.st === 'have' || x.st === 'done' ? ic('ok') : picked.has(x) && !x.st ? ic('get') : ''}</span></button></div>`; }).join('');
-    return title(S.title, 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${esc(S.src)} \u00b7 ${kinds}</p>
+    return title(S.title, 1) + `<div class="bar2 scr-head"><p class="soft">${esc(S.src)} \u00b7 ${kinds}</p>${typeof FOLLOW === 'object' ? FOLLOW.button(S) : ''}</div>
       <form id="scrd" class="scr-opts">${what}
         <label class="field">Folder in Comics<input name="dir" value="${esc(S.dir)}" autocomplete="off"></label>
         ${both ? '<p class="soft">Gets every issue and every trade.</p>' : `<div class="scr-range"><label class="field">${nums}: from<input name="from" inputmode="decimal" value="${esc(S.from)}" ${S.every ? 'disabled' : ''}></label><label class="field">to<input name="to" inputmode="decimal" value="${esc(S.to)}" ${S.every ? 'disabled' : ''}></label></div>
@@ -545,13 +621,15 @@ document.addEventListener('submit', e => {
 const lbOn = LB.on;
 LB.on = (n, d) => {
   if (n === 'site' || n === 'stext') { const w = SW[d.req]; if (w) w.ok(n === 'site' ? d.r : d); return; }
+  if (n === 'later') { const f = LATER[d]; if (f) f(); return; }
+  if (n === 'bgstop') { if (SCR.running) { SCR.stop = true; note('Stopping after the comics already saving'); } return; }
   if (n === 'sprogress' || n === 'sdone' || n === 'sfail') {
     const g = SG[d.req]; if (!g) return;
-    if (n === 'sprogress') { g.x.done = d.done; g.x.total = d.total; here(); return; }
+    if (n === 'sprogress') { g.x.done = d.done; g.x.total = d.total; here(); bgTick(); return; }
     delete SG[d.req];
-    if (n === 'sdone') { g.x.st = 'done'; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing'; }
-    else { g.x.st = 'failed'; g.x.why = d.why; }
-    g.ok(); here(); return;
+    if (n === 'sdone') { g.x.st = 'done'; BGN.saved++; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing'; }
+    else { g.x.st = 'failed'; g.x.why = d.why; BGN.failed++; }
+    g.ok(); here(); bgTick(); return;
   }
   lbOn(n, d);
 };

@@ -36,6 +36,12 @@ public class Grab {
      */
     public static File run(String dirName, String name, final String[] urls, final String[] refs, File comics,
                            final Fetcher f, final Progress p, int[] missing) throws Exception {
+        return run(dirName, name, urls, refs, comics, f, p, missing, null);
+    }
+
+    /** As above, with the comic's details (a ComicInfo.xml, the format comic apps read) saved inside. */
+    public static File run(String dirName, String name, final String[] urls, final String[] refs, File comics,
+                           final Fetcher f, final Progress p, int[] missing, String comicInfo) throws Exception {
         dirName = dirName == null ? "" : dirName.trim();
         File dir = dirName.length() > 0 ? new File(comics, Core.safeName(dirName)) : comics;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Couldn't make the folder " + dir.getName() + ".");
@@ -77,6 +83,12 @@ public class Grab {
                 while (num.length() < width) num = "0" + num;
                 z.putNextEntry(new ZipEntry(num + "." + sniff(b)));
                 z.write(b);
+                z.closeEntry();
+            }
+            if (comicInfo != null && comicInfo.length() < 65536 && comicInfo.trim().startsWith("<")) {
+                z.setLevel(Deflater.DEFAULT_COMPRESSION);
+                z.putNextEntry(new ZipEntry("ComicInfo.xml"));
+                z.write(comicInfo.getBytes("UTF-8"));
                 z.closeEntry();
             }
         } finally { z.close(); }

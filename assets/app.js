@@ -210,7 +210,8 @@ function folders(path) {
   const l = path ? JSON.parse(Native.listDirs(path)) : vols.map((v, i) => ({ name: i ? 'SD card' : 'Phone storage', path: v, books: 0 }));
   open(`<h2>${path && !vols.includes(path) ? esc(path.split('/').pop()) : pickMode === 'save' ? 'Save downloads in' : 'Choose a folder'}</h2>${pickMode === 'save' && path ? `<p class="soft" style="margin-top:4px">${esc(where(path))}</p>` : ''}<div style="margin:10px 0 14px;min-height:40vh;max-height:52vh;overflow:auto">${up ? `<button class="item" data-act="cd" data-p="${vols.includes(path) ? '' : esc(path.slice(0, path.lastIndexOf('/')))}">${ic('back')}<div><b>Up one folder</b></div></button>` : ''}${l.map(d => `<button class="item" style="min-height:56px;padding:6px 0" data-act="cd" data-p="${esc(d.path)}">${ic('folder')}<div><b>${esc(d.name)}</b>${d.books ? `<small>${d.books} book${d.books > 1 ? 's' : ''}</small>` : ''}</div>${ic('on')}</button>`).join('') || '<p class="soft">No folders inside this one.</p>'}</div>${path && (pickMode === 'save' || !vols.includes(path)) ? `<button class="btn hot wide" data-act="usefolder">${pickMode === 'save' ? 'Save downloads here' : 'Use this folder'}</button>` : '<p class="soft">Open a folder to choose it.</p>'}`, 'folders');
 }
-const rescan = () => { if (Native.hasAccess()) Native.scan(JSON.stringify(set.folders), set.everywhere); else dbg('library', 'Can\u2019t scan: file access is off'); };
+let scanning = false, again = false, lastSig = '';
+const rescan = () => { if (Native.hasAccess()) { scanning = true; Native.scan(JSON.stringify(set.folders), set.everywhere); } else dbg('library', 'Can\u2019t scan: file access is off'); };
 
 /* ---- get comics ---- */
 const PICKS = [
@@ -531,7 +532,15 @@ document.addEventListener('change', e => { if (e.target.id === 'sort') { set.sor
 window.LB = {
   flush, back() { if (sheet.classList.contains('open')) { close(); return true; } if (R) { leave(); return true; } if (stack.length) { pop(); return true; } if (tab !== 'home') { tab = 'home'; render(); return true; } return false; },
   on(n, d) {
-    if (n === 'scan') { scanned = live = true; shelve(d); set.list = d; saveSet(); if (!R) render(true); }
+    if (n === 'scan') {
+      scanning = false;
+      const sig = d.map(b => b.id + b.dir).join('|'), same = sig === lastSig; lastSig = sig;
+      const was = books.length; scanned = live = true; shelve(d); set.list = d;
+      if (!same) { saveSet(); if (!R) render(true); if (was && d.length !== was) dbg('library', `Library updated by itself: ${d.length - was > 0 ? '+' : ''}${d.length - was} books (${d.length} now)`); }
+      if (again) { again = false; setTimeout(rescan, 300); }
+    }
+    // a book was added, renamed or deleted in a library folder (Watch.java): rescan, at most one at a time
+    if (n === 'changed') { if (scanning) again = true; else rescan(); }
     if (n === 'access') { render(); rescan(); } if (n === 'night') look(); if (n === 'key') turn(d);
     if (n === 'http') { const c = calls[d.req]; delete calls[d.req]; if (c) d.ok ? c.ok(d.text) : c.no(d.text); }
     const j = jobs[d && d.req], here = () => { const c = stack[stack.length - 1]; if (!R && c && c.s === 'feed') render(true); };

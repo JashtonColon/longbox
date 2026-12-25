@@ -29,6 +29,7 @@ public class MainActivity extends Activity implements Core.Platform {
     Site site;                                                       // Comic Scraper's browser for the comic sites
     Updater upd;                                                     // the built-in updater
     Sync sync;                                                       // Google Drive progress sync
+    Watch watch;                                                     // notices books added to the folders
     static MainActivity live;                                        // for the background service's Stop button
     final Handler timers = new Handler(Looper.getMainLooper());
     private boolean hadAccess;
@@ -60,6 +61,7 @@ public class MainActivity extends Activity implements Core.Platform {
         site = new Site(this);
         upd = new Updater(this);
         sync = new Sync(this);
+        watch = new Watch(new Watch.Changed() { public void changed(String why) { emit("changed", Core.q(why)); } });
         live = this;
         // keep the pages working at full speed while downloads run with the screen off (Android 8+)
         if (Build.VERSION.SDK_INT >= 26) {
@@ -147,8 +149,10 @@ public class MainActivity extends Activity implements Core.Platform {
         accessCheck();
         if (BrowseActivity.saved) { BrowseActivity.saved = false; emit("downloaded", "{}"); }
         if (upd != null) upd.resumed();
+        if (watch != null) watch.resumed();
     }
     @Override protected void onPause() {
+        if (watch != null) watch.paused();
         web.evaluateJavascript("window.LB&&LB.flush()", null);
         super.onPause();
     }
@@ -158,7 +162,7 @@ public class MainActivity extends Activity implements Core.Platform {
         if (i != null && "downloads".equals(i.getStringExtra("open"))) emit("open", "\"downloads\"");
     }
 
-    @Override protected void onDestroy() { live = null; Bg.stop(this); sync.cancel = true; work.shutdown(); scans.shutdown(); grabs.shutdownNow(); WebView w = web; web = null; w.destroy(); site.web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (watch != null) watch.stop(); live = null; Bg.stop(this); sync.cancel = true; work.shutdown(); scans.shutdown(); grabs.shutdownNow(); WebView w = web; web = null; w.destroy(); site.web.destroy(); super.onDestroy(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); emit("night", String.valueOf(night())); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }
     @Override public void onBackPressed() {
@@ -458,7 +462,12 @@ public class MainActivity extends Activity implements Core.Platform {
                 try { JSONArray a = new JSONArray(foldersJson); for (int i = 0; i < a.length(); i++) picked.add(new File(a.getString(i))); }
                 catch (JSONException e) { /* scan without them */ }
                 picked.add(new File(Environment.getExternalStorageDirectory(), "Comics"));
+                if (!picked.contains(comicsDir())) picked.add(comicsDir());               // where downloads go, if you moved it
                 emit("scan", core.scan(everywhere ? MainActivity.this.volumes() : new ArrayList<File>(), picked));
+                // then watch them, so new books show up by themselves (with "everywhere", also Download)
+                List<File> w = new ArrayList<File>(picked);
+                if (everywhere) w.add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
+                watch.watch(w);
             } });
         }
         @JavascriptInterface public String volumes() {

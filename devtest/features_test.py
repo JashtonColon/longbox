@@ -183,6 +183,27 @@ async def main():
         ok('back to Phone storage > Comics', await J("set.saveRoot") == '' and (await J("Native.saveRoot()")).endswith('/Comics'))
         await J("act.back()"); await w(200)
 
+        # ================= new books show up by themselves =================
+        await J("act.tab({t:'library'})"); await w(300)
+        await J("window.__renders = 0; const r0 = render; render = (...a) => { window.__renders++; return r0(...a); }")
+        before = await J("books.length")
+        src_c = os.path.join(COMICS, 'Harbor Lights', sorted(os.listdir(os.path.join(COMICS, 'Harbor Lights')))[0])
+        os.makedirs(os.path.join(COMICS, 'Dropped In'), exist_ok=True)
+        import shutil; shutil.copy(src_c, os.path.join(COMICS, 'Dropped In', 'Dropped In #001.cbz'))
+        await J("LB.on('changed', 'Dropped In #001.cbz')")
+        ok('a comic copied into a folder appears without scanning', await until("books.some(b => b.name === 'Dropped In #001')", 10000) and await J("books.length") == before + 1)
+        ok('and the library redrew', await J("window.__renders") >= 1)
+        n0 = await J("window.__renders")
+        await J("LB.on('changed', 'nothing new')"); await w(1500)
+        ok('a change that adds nothing doesn\u2019t redraw', await J("window.__renders") == n0, await J("window.__renders"))
+        # several at once: one scan running, one more after it
+        for k in (2, 3, 4): shutil.copy(src_c, os.path.join(COMICS, 'Dropped In', f'Dropped In #00{k}.cbz'))
+        await J("LB.on('changed','a'); LB.on('changed','b'); LB.on('changed','c')")
+        ok('three quick changes: all three books', await until("books.filter(b => b.dir.endsWith('Dropped In')).length === 4", 10000))
+        shutil.rmtree(os.path.join(COMICS, 'Dropped In')); await J("LB.on('changed', 'removed')")
+        ok('a deleted folder disappears too', await until("!books.some(b => b.dir.endsWith('Dropped In'))", 10000))
+        await J("render = r0" if False else "void 0")
+
         # ================= the Downloads screen =================
         await J("act.tab({t:'get'}); act.scr()"); await w(200)
         await pg.fill('#scrq input[name=q]', 'https://batcave.biz/17720-teen-titans-2003.html'); await pg.press('#scrq input[name=q]', 'Enter')

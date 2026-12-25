@@ -1,0 +1,557 @@
+'use strict';
+/* ---- Comic Scraper: find a series on Batcave, MangaDex or WeebCentral and download it into
+   Comics/<series> as .cbz files, which then show up in the library.
+   Batcave (and WeebCentral, if it asks) are read in the phone's hidden site browser: Native.siteGo
+   loads a page there, Native.siteRun runs one of the small page scripts below in it, and the answer
+   comes back as text only (LB.on 'site'). Plain requests go through Native.fetchText, and the phone
+   downloads page images and writes each comic with Native.grab. Nothing here loads a site itself.
+   Ported from the Comic Scraper app's Python engine (scraper.py, readinglist.py, mangadex.py,
+   weebcentral.py), so it reads the sites the same way. ---- */
+
+const SCR = {
+  q: '', sites: Object.assign({ Batcave: true, MangaDex: true, WeebCentral: true }, set.scrSites || {}),
+  results: null, searching: false, problems: [], queue: [], running: false, stop: false, note: '', cur: null
+};
+const SITES = ['Batcave', 'MangaDex', 'WeebCentral'];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const errText = e => (e && e.message) || String(e || 'Something went wrong.');
+
+/* ---- answers from the phone ---- */
+const SW = {}; let sreq = 0;
+function ask(fire, ms, onTimeout) {
+  return new Promise((ok, no) => {
+    const r = 'r' + ++sreq;
+    const t = setTimeout(() => { delete SW[r]; if (onTimeout) onTimeout(r); no(new Error('timeout')); }, ms);
+    SW[r] = { ok: v => { clearTimeout(t); delete SW[r]; ok(v); }, no: e => { clearTimeout(t); delete SW[r]; no(e); } };
+    fire(r);
+  });
+}
+async function text(url, browser, referer) {
+  const d = await ask(r => Native.fetchText(r, url, !!browser, referer || ''), 60000);
+  if (!d.ok) { const e = new Error(d.code ? `The site answered with error ${d.code}.` : d.text); e.code = d.code; throw e; }
+  return d.text;
+}
+const json = async url => JSON.parse(await text(url, false));
+
+/* ---- the site browser ---- */
+const FN = /^\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/;
+async function sEval(js, arg, ms = 15000) {
+  js = String(js);
+  const expr = FN.test(js) ? `(${js})(${JSON.stringify(arg === undefined ? null : arg)})` : `(${js})`;
+  const r = JSON.parse(await ask(id => Native.siteRun(id, expr), ms, id => Native.siteForget(id)));
+  if (!r.ok) throw new Error(r.e || 'The page script failed.');
+  return r.v;
+}
+let siteQ = Promise.resolve();
+/** The site browser shows one page at a time, so its jobs wait their turn. */
+const withSite = fn => { const p = siteQ.then(fn, fn); siteQ = p.catch(() => {}); return p; };
+let shown = false;
+function showSite(on) { if (shown !== on) { shown = on; Native.siteShow(on); } }
+async function sGo(url, ms = 60000) {
+  const tag = 't' + Math.random().toString(36).slice(2);
+  let here = '';
+  try { here = await sEval(`(window.__lb='${tag}', location.href)`, null, 3000); } catch (e) { /* page still loading */ }
+  Native.siteGo(url);
+  if (here && here.split('#')[0] === url.split('#')[0]) { await sleep(900); return; }   // only the #part changes
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    await sleep(300);
+    try { const [t, rs, href] = await sEval("[window.__lb||'', document.readyState, location.href]", null, 3000); if (t !== tag && rs !== 'loading' && href !== 'about:blank') return; }
+    catch (e) { /* still loading */ }
+  }
+  throw new Error('The page didn\u2019t load.');
+}
+/** Wait for `js` to be true on the page. If it isn't after 12 seconds it's almost always a
+    "verify you are human" check, so the site browser comes to the front until it's done. */
+async function sUntil(js, ms = 45000) {
+  const check = async () => { try { return !!(await sEval(js, null, 5000)); } catch (e) { return false; } };
+  for (const end = Date.now() + 12000; Date.now() < end;) { if (await check()) return; await sleep(400); }
+  note('The site wants a \u201cverify you are human\u201d check. Tap it in the page that opened.'); showSite(true);
+  try {
+    for (const end = Date.now() + Math.max(ms, 120000); Date.now() < end;) { if (await check()) { note(''); return; } await sleep(500); }
+    throw new Error('The page never finished loading.');
+  } finally { showSite(false); }
+}
+
+/* ---- page scripts: each runs inside a site's page and must not use anything from this file ---- */
+const BC = {
+  done: () => { const t = document.body ? document.body.innerText : ''; return /query found|no results|nothing (was )?found|did not (return|find)|unfortunately/i.test(t); },
+  total: () => { const m = (document.body ? document.body.innerText : '').match(/query found\s+(\d+)\s+answer/i); return m ? Number(m[1]) : null; },
+  results: () => {
+    // the results come after the "Your query found N answers" line; anything before is sidebar
+    const marker = [...document.querySelectorAll('div, p, span, h1, h2, h3, h4')].filter(e => /query found/i.test(e.textContent || '')).sort((a, b) => a.textContent.length - b.textContent.length)[0];
+    const sidebar = el => { for (let p = el, i = 0; p && i < 6; p = p.parentElement, i++) { if (p.tagName === 'ASIDE' || /(^|[\s_-])(side|sidebar)([\s_-]|$)/i.test(p.className || '')) return true; } return false; };
+    const isSeries = a => /\/\d+-[^\/]+\.html(#.*)?$/.test(a.getAttribute('href') || '') && !a.href.includes('/reader/');
+    const txt = document.body ? document.body.innerText : '';
+    if (!marker && /unfortunately|no results|nothing (was )?found|did not (return|find)/i.test(txt)) return [];
+    if (marker && /found\s+0\s+answer/i.test(marker.textContent)) return [];
+    const byUrl = new Map();
+    for (const a of document.querySelectorAll('a[href]')) {
+      if (!isSeries(a) || sidebar(a)) continue;
+      if (marker && !(marker.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      const url = a.href.split('#')[0], t = a.textContent.replace(/\s+/g, ' ').trim();
+      if (!byUrl.has(url)) byUrl.set(url, { a, title: '' });
+      if (t && !/^read$/i.test(t) && t.length > byUrl.get(url).title.length) byUrl.set(url, { a, title: t });
+    }
+    const out = [];
+    for (const [url, { a, title }] of byUrl) {
+      if (!title) continue;
+      let year = null;
+      const m = title.match(/^(.+?)\s*\((\d{4})(\s*-\s*(\d{4})?)?\)$/);
+      if (m) year = Number(m[2]);
+      else {
+        let card = a;
+        for (let i = 0; i < 6 && card.parentElement; i++) { card = card.parentElement; if (/last issue|read/i.test(card.innerText || '') && card.innerText.length > title.length + 10) break; }
+        const y = (card.innerText || '').replace(title, ' ').match(/\b(19[3-9]\d|20[0-4]\d)\b/);
+        if (y) year = Number(y[1]);
+      }
+      out.push({ title: year && !m ? title + ' (' + year + ')' : title, year, url });
+    }
+    // "Query results 1 - 1": the real results come first and there are exactly that many;
+    // what follows is Batcave's "popular"/"related" filler
+    const range = marker && marker.textContent.match(/results\s+(\d+)\s*[-\u2013\u2014]\s*(\d+)/i);
+    const total = marker && marker.textContent.match(/found\s+(\d+)\s+answer/i);
+    let limit = null;
+    if (range) limit = Number(range[2]) - Number(range[1]) + 1; else if (total) limit = Math.min(Number(total[1]), 10);
+    return limit !== null && limit >= 0 ? out.slice(0, limit) : out;
+  },
+  hasLinks: () => !!document.querySelector('a[href*="/reader/"]'),
+  links: () => [...document.querySelectorAll('a[href*="/reader/"]')].map(a => [a.textContent.replace(/\s+/g, ' ').trim(), a.href]).filter(([t]) => t && !/^(start|continue|read)\b/i.test(t)),
+  someLinks: () => [...document.querySelectorAll('a[href*="/reader/"]')].some(a => { const t = a.textContent.replace(/\s+/g, ' ').trim(); return t && !/^(start|continue|read)\b/i.test(t); }),
+  chapters: () => { const tab = [...document.querySelectorAll('a, button, li, div, span')].find(e => /^chapters\s*(\(\d+\))?$/i.test((e.textContent || '').trim())); if (tab) tab.click(); return !!tab; },
+  next: () => {
+    const el = [...document.querySelectorAll('a, button, span, li')].find(e => /^(forward|next|\u203a|\u00bb|>)$/i.test(e.textContent.trim()) && !/disabled/i.test(e.className) && e.getAttribute('aria-disabled') !== 'true' && !e.hasAttribute('disabled'));
+    if (!el) return false; el.click(); return true;
+  },
+  title: () => { const h = document.querySelector('h1'); return h ? h.textContent.replace(/\s+/g, ' ').trim() : document.title.replace(/^read\s+/i, '').replace(/\s*comics? online.*$/i, '').trim(); },
+  readerLinks: sid => {
+    const issues = [...document.querySelectorAll(`a[href*="/reader/${sid}/"]`)].map(a => [a.textContent.replace(/\s+/g, ' ').trim(), a.href]).filter(([t]) => /#\s*\d|issue/i.test(t));
+    const series = [...document.querySelectorAll('a[href]')].map(a => a.href).find(h => new RegExp(`/${sid}-[^/]+\\.html`).test(h));
+    return { issues, series: series ? series.split('#')[0] : null };
+  },
+  ready: () => !!document.querySelector('.reader__item-wrap, img.reader__item'),
+  collect: () => {
+    const wraps = [...document.querySelectorAll('.reader__item-wrap')], active = document.querySelector('.reader__item-wrap.active');
+    return { total: wraps.length, active: active ? active.dataset.page : null, pages: wraps.map(w => {
+      const img = w.querySelector('img'), raw = img ? (img.getAttribute('src') || img.dataset.src || '') : '';
+      let src = img && img.currentSrc ? img.currentSrc : (raw ? new URL(raw, location.href).href : '');
+      if (src === location.href) src = '';
+      return [parseInt(w.dataset.page), src];
+    }) };
+  },
+  sourceUrls: () => {
+    const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
+    const re = /https?:\/\/[^"'\s<>()]*batcave[^"'\s<>()]*?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>()]*)?/gi, out = [];
+    for (const m of html.matchAll(re)) if (!out.includes(m[0])) out.push(m[0]);
+    return out;
+  },
+  turn: async prev => {
+    // next page: the arrow key first, then a tap on the right side of the reader
+    const now = () => { const a = document.querySelector('.reader__item-wrap.active'); return a ? a.dataset.page : null; };
+    const moved = async () => { for (let i = 0; i < 15; i++) { if (now() !== prev) return true; await new Promise(r => setTimeout(r, 100)); } return false; };
+    const init = { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true };
+    const t = document.activeElement || document.body;          // one press; it bubbles up to the page like a real one
+    t.dispatchEvent(new KeyboardEvent('keydown', init)); t.dispatchEvent(new KeyboardEvent('keyup', init));
+    if (await moved()) return true;
+    const x = innerWidth * 0.85, y = innerHeight * 0.5, el = document.elementFromPoint(x, y);
+    if (el) {
+      const o = { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window };
+      for (const ty of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) el.dispatchEvent(new (ty.startsWith('pointer') ? PointerEvent : MouseEvent)(ty, o));
+      el.click();
+    }
+    return moved();
+  }
+};
+const WC_READY = () => !!document.querySelector('a[href*="/series/"]');
+const FETCH_TEXT = async u => { const r = await fetch(u, { credentials: 'include' }); if (!r.ok) throw new Error('error ' + r.status); return r.text(); };
+
+/* ---- Batcave: issue names ---- */
+const normNum = n => { n = String(n).toLowerCase().replace(/,/g, '').trim().replace(/^#/, ''); if (['1m', 'one million', '1000000'].includes(n)) return '1000000'; return /^\d+$/.test(n) ? String(parseInt(n, 10)) : n; };
+const fullYear = t => String(+t >= 30 ? 1900 + +t : 2000 + +t);
+function bcKey(title) {          // 'X (1938) Issue #892' -> [false, '892'], 'X _Annual 5' -> [true, '5']
+  let m = title.match(/annual\s*#?\s*('\d\d\b|\d+)/i);
+  if (m) return [true, m[1].startsWith("'") ? fullYear(m[1].slice(1)) : normNum(m[1])];
+  const annualSeries = /annual/i.test(title);
+  m = title.match(/\bissue\s*#?\s*(-?[0-9][0-9.,/]*[a-zA-Z]?|[0-9]*[a-zA-Z]+[0-9]*)/i) || title.match(/#\s*(-?[0-9][0-9.,/]*[a-zA-Z]?)/);
+  return m ? [annualSeries, normNum(m[1])] : [annualSeries, '1'];
+}
+const PART = /\s*\(\s*part\s*(\d+)\s*\)/i;
+const TRADE = /\b(tpb|hc|hardcover|trade paperback|omnibus|compendium|deluxe|absolute|library edition|complete collection|collection|vol(?:ume)?\.?\s*\d+|book\s+\d+)\b/i;
+const TRADE_NUM = /\b(tpb|hc|hardcover|omnibus|compendium|vol(?:ume)?\.?|book|collection)\s*#?\s*(\d+)\b/i;
+const tradeNo = s => { const m = String(s).match(TRADE_NUM); return m ? +m[2] : null; };
+const tidyTrade = s => s.trim().replace(/^_+/, '').trim().replace(new RegExp(TRADE_NUM.source, 'gi'), (all, w, n) => all.slice(0, all.length - n.length) + n.padStart(2, '0'));
+const fileSafe = s => String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 110) || 'Comic';
+
+/** Batcave's list for a series -> what can be downloaded, in reading order: issues by number,
+    annuals, trades (TPBs, HCs, omnibuses; their "(Part N)" pieces joined into one) and specials. */
+function bcItems(links, name) {
+  const entries = links.map(([title, href]) => { const [annual, num] = bcKey(title), p = title.match(PART);
+    return { title, href, annual, num, part: p ? +p[1] : 0, explicit: /annual\s*#?\s*'?\d|\bissue\s*#?\s*-?\w|#\s*-?\d/i.test(title) }; });
+  let common = '';
+  if (entries.length > 1) { common = entries.map(e => e.title).reduce((a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(0, i); }); common = common.includes(' ') ? common.slice(0, common.lastIndexOf(' ') + 1) : ''; }
+  const short = t => { let rest = common && t.startsWith(common) ? t.slice(common.length).trim() : t;
+    if (rest === t && /^.+?\(\d{4}[^)]*\)/.test(t)) rest = t.split(')').slice(1).join(')').trim();
+    return rest.replace(PART, '').trim() || t.replace(PART, '').trim() || t; };
+  const group = (list, key) => { const g = new Map(); for (const e of list) { const k = key(e); if (!g.has(k)) g.set(k, []); g.get(k).push(e); }
+    return [...g].map(([k, es]) => [k, es.sort((a, b) => a.part - b.part).map(e => e.href)]); };
+  const numKey = (a, b) => { const x = /^\d/.test(a), y = /^\d/.test(b); return x !== y ? (x ? -1 : 1) : natural(a, b); };
+  const out = [], seen = new Set(), N = fileSafe(name);
+  const add = (kind, label, file, hrefs, extra) => { file = fileSafe(file); if (seen.has(file.toLowerCase())) file += ' (' + hrefs[0].split('/').filter(Boolean).pop() + ')'; seen.add(file.toLowerCase()); out.push(Object.assign({ kind, label, file, hrefs }, extra)); };
+  for (const [n, h] of group(entries.filter(e => e.explicit && !e.annual), e => e.num).sort((a, b) => numKey(a[0], b[0])))
+    add('issue', '#' + n, `${N} #${/^\d+$/.test(n) ? n.padStart(3, '0') : n}`, h, { num: parseFloat(n) });
+  for (const [n, h] of group(entries.filter(e => e.explicit && e.annual), e => e.num).sort((a, b) => numKey(a[0], b[0])))
+    add('annual', 'Annual #' + n, `${N} Annual #${/^\d+$/.test(n) ? n.padStart(2, '0') : n}`, h, { num: parseFloat(n) });
+  const named = group(entries.filter(e => !e.explicit), e => short(e.title));
+  for (const [rest, h] of named.filter(([r]) => TRADE.test(r)).sort((a, b) => natural(tidyTrade(a[0]), tidyTrade(b[0]))))
+    add('trade', tidyTrade(rest), `${N} - ${tidyTrade(rest)}`, h, { num: tradeNo(rest) });
+  for (const [rest, h] of named.filter(([r]) => !TRADE.test(r)).sort((a, b) => natural(a[0], b[0])))
+    add('other', rest.replace(/^_+/, '').trim(), `${N} - ${rest.replace(/^_+/, '').trim()}`, h, { num: null });
+  return out;
+}
+
+/* ---- MangaDex (its public API) ---- */
+const MD = 'https://api.mangadex.org', MD_RATINGS = ['safe', 'suggestive', 'erotica'];
+const qs = o => Object.entries(o).flatMap(([k, v]) => [].concat(v).map(x => encodeURIComponent(k) + '=' + encodeURIComponent(x))).join('&');
+const mdTitle = a => (a.title || {}).en || ((a.altTitles || []).find(t => t.en) || {}).en || Object.values(a.title || {})[0] || 'Untitled';
+const chNum = c => { const n = parseFloat(c.chapter); return c.chapter != null && !isNaN(n) ? n : null; };
+let mdLast = 0;
+async function mdGet(path, params, gap = 250) {
+  const wait = mdLast + gap - Date.now(); if (wait > 0) await sleep(wait); mdLast = Date.now();
+  return json(MD + path + (params ? '?' + qs(params) : ''));
+}
+async function mdSearch(q) {
+  const d = await mdGet('/manga', { title: q, limit: 25, 'contentRating[]': MD_RATINGS, 'order[relevance]': 'desc', 'availableTranslatedLanguage[]': 'en' });
+  return (d.data || []).map(m => { const a = m.attributes || {};
+    return { src: 'MangaDex', title: mdTitle(a), year: a.year || '', info: [(a.status || '').replace(/^./, c => c.toUpperCase()), a.lastChapter ? 'last ch. ' + a.lastChapter : ''].filter(Boolean).join(', ') || 'Manga', id: m.id }; });
+}
+async function mdChapters(mangaId, lang, prefer) {
+  const all = [];
+  for (let offset = 0; offset < 10000;) {
+    const d = await mdGet(`/manga/${mangaId}/feed`, { 'translatedLanguage[]': lang, 'contentRating[]': MD_RATINGS, 'includes[]': 'scanlation_group', 'order[volume]': 'asc', 'order[chapter]': 'asc', includeExternalUrl: 0, includeEmptyPages: 0, includeFuturePublishAt: 0, limit: 500, offset });
+    for (const c of d.data || []) { const a = c.attributes || {}; if (a.externalUrl || !a.pages) continue;
+      all.push({ id: c.id, chapter: a.chapter, title: a.title || '', pages: a.pages, groups: (c.relationships || []).filter(r => r.type === 'scanlation_group').map(r => r.id) }); }
+    offset += (d.data || []).length;
+    if (!(d.data || []).length || offset >= (d.total || 0)) break;
+  }
+  // the same chapter from several groups: keep the group you linked, else the busiest group, else the most pages
+  const use = {}; for (const c of all) for (const g of c.groups) use[g] = (use[g] || 0) + 1;
+  const rank = c => [prefer.some(g => c.groups.includes(g)) ? 1 : 0, Math.max(0, ...c.groups.map(g => use[g])), c.pages];
+  const better = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+  const pick = new Map();
+  for (const c of all) { const n = chNum(c), k = n !== null ? 'n' + n : 'o' + (c.title || c.id); if (!pick.has(k) || better(c, pick.get(k))) pick.set(k, c); }
+  return [...pick.values()].sort((a, b) => (chNum(a) === null) - (chNum(b) === null) || (chNum(a) || 0) - (chNum(b) || 0) || natural(a.title, b.title));
+}
+async function mdPages(id) {
+  const d = await mdGet('/at-home/server/' + id, null, 1600);          // allowed 40 a minute
+  return d.chapter.data.map(f => `${d.baseUrl.replace(/\/$/, '')}/data/${d.chapter.hash}/${f}`);
+}
+
+/* ---- WeebCentral (plain web pages; the site browser only if it asks) ---- */
+const WC = 'https://weebcentral.com', ULID = '[0-9A-HJKMNP-TV-Z]{26}';
+let wcViaSite = false;
+async function wcText(path) {
+  const url = WC + path;
+  if (!wcViaSite) {
+    try { const t = await text(url, true, WC + '/'); if (!/challenge-platform/.test(t.slice(0, 5000))) return t; } catch (e) { if (![403, 503, 429].includes(e.code)) throw e; }
+    wcViaSite = true;
+  }
+  return withSite(async () => { await sGo(WC + '/'); await sUntil(WC_READY); return sEval(FETCH_TEXT, url, 60000); });
+}
+const parse = h => new DOMParser().parseFromString(h, 'text/html');        // read only: never put on screen
+async function wcSearch(q) {
+  const d = parse(await wcText('/search/data?' + qs({ limit: 25, offset: 0, display_mode: 'Minimal Display', text: q, sort: 'Best Match', order: 'Descending', official: 'Any', anime: 'Any', adult: 'Any' })));
+  return [...d.querySelectorAll('article')].map(a => {
+    const link = [...a.querySelectorAll('a[href]')].map(x => x.getAttribute('href')).find(h => new RegExp(`/series/${ULID}/`).test(h));
+    if (!link) return null;
+    const facts = [...a.querySelectorAll('section div')].map(x => x.textContent.trim()).filter(Boolean), year = facts.find(f => /^\d{4}$/.test(f)) || '';
+    return { src: 'WeebCentral', title: (a.querySelector('h2') || a.querySelector('a')).textContent.trim(), year, info: facts.filter(f => f !== year).join(', ') || 'Manga', id: link.match(new RegExp(ULID))[0] };
+  }).filter(Boolean);
+}
+async function wcChapters(seriesId) {
+  const d = parse(await wcText(`/series/${seriesId}/full-chapter-list`)), seen = new Set(), out = [];
+  for (const a of d.querySelectorAll('a[href*="/chapters/"]')) {
+    const id = ((a.getAttribute('href') || '').match(new RegExp(ULID)) || [])[0];
+    if (!id || seen.has(id)) continue; seen.add(id);
+    const span = [...a.querySelectorAll('span')].find(s => !s.children.length && s.textContent.trim()), name = (span ? span.textContent : a.textContent).replace(/\s+/g, ' ').replace(/\s*Last Read.*$/, '').trim();
+    const m = name.match(/(?:chapter|episode|ch\.?|ep\.?)\s*(\d+(?:\.\d+)?)/i);
+    out.push({ id, title: name, chapter: m ? m[1] : null });
+  }
+  out.reverse();                                   // the site lists newest first
+  const used = new Set();
+  for (const c of out) { const n = chNum(c); if (n === null) continue; if (used.has(n)) c.chapter = null; else used.add(n); }   // a season starting over at 1
+  return out;
+}
+async function wcPages(chapterId) {
+  const d = parse(await wcText(`/chapters/${chapterId}/images?is_prev=False&current_page=1&reading_style=long_strip`));
+  return [...new Set([...d.querySelectorAll('img[alt^="Page"]')].map(i => i.getAttribute('src')).filter(s => s && !s.includes('/static/')).map(s => new URL(s, WC).href))];
+}
+
+/* ---- search everywhere ---- */
+const bcSearch = (q, pages = 10) => withSite(async () => {
+  const base = 'https://batcave.biz/search/' + encodeURIComponent(q), out = [], seen = new Set();
+  let total = null;
+  for (let n = 1; n <= pages; n++) {
+    await sGo(n === 1 ? base : `${base}/page/${n}/`); await sUntil(BC.done);
+    await sleep(400);
+    if (n === 1) total = await sEval(BC.total);
+    const fresh = (await sEval(BC.results)).filter(c => !seen.has(c.url));
+    if (!fresh.length) break;
+    for (const c of fresh) { seen.add(c.url); out.push({ src: 'Batcave', title: c.title, year: c.year || '', info: 'Comic', url: c.url }); }
+    if (total !== null && out.length >= total) break;
+  }
+  return out;
+});
+/** A pasted link instead of a name: open that series directly. */
+function fromLink(s) {
+  s = s.trim(); let m;
+  if ((m = s.match(/batcave\.biz\/(\d+)-[^\s#?]+\.html/i))) return { src: 'Batcave', title: '', url: 'https://batcave.biz/' + s.split('batcave.biz/')[1].split(/[#?\s]/)[0] };
+  if ((m = s.match(/batcave\.biz\/reader\/(\d+)\/(\d+)/i))) return { src: 'Batcave', title: '', reader: `https://batcave.biz/reader/${m[1]}/${m[2]}`, sid: m[1] };
+  if ((m = s.match(/mangadex\.org\/(title|chapter)\/([0-9a-f-]{36})/i))) return { src: 'MangaDex', title: '', [m[1] === 'title' ? 'id' : 'chapterId']: m[2].toLowerCase() };
+  if ((m = s.match(new RegExp(`weebcentral\\.com/(series|chapters)/(${ULID})`, 'i')))) return { src: 'WeebCentral', title: '', [m[1].toLowerCase() === 'series' ? 'id' : 'chapterId']: m[2].toUpperCase() };
+  return null;
+}
+async function search(q) {
+  SCR.q = q.trim(); SCR.problems = [];
+  const link = fromLink(SCR.q);
+  if (link) return openSeries(link);
+  if (!SCR.q) return;
+  const on = SITES.filter(s => SCR.sites[s]);
+  if (!on.length) return toast('Turn on at least one site to search.');
+  SCR.searching = true; SCR.results = null; here();
+  const found = {};
+  await Promise.all(on.map(async s => {
+    try { found[s] = await ({ Batcave: bcSearch, MangaDex: mdSearch, WeebCentral: wcSearch })[s](SCR.q); }
+    catch (e) { found[s] = []; SCR.problems.push(`${s}: ${errText(e)}`); }
+  }));
+  SCR.results = on.flatMap(s => found[s] || []); SCR.searching = false; note(''); here();
+}
+
+/* ---- opening a series ---- */
+async function openSeries(r) {
+  const S = { src: r.src, title: r.title || '', r, items: null, err: '', what: 'issues', every: false, from: '1', to: '1', dir: '' };
+  push('scrseries', S);
+  try {
+    if (r.src === 'Batcave') {
+      let url = r.url;
+      if (!url && r.reader) {
+        url = await withSite(async () => { await sGo(r.reader); await sUntil(BC.ready); return (await sEval(BC.readerLinks, r.sid)).series; });
+        if (!url) throw new Error('Couldn\u2019t find the series page for that reader link.');
+      }
+      const { links, title: t } = await bcSeriesLinks(url);
+      if (!S.title) S.title = t || 'Comic';
+      S.items = bcItems(links, S.title);
+      S.hasTrades = S.items.some(x => x.kind === 'trade');
+      S.what = S.items.some(x => x.kind === 'issue') ? 'issues' : S.hasTrades ? 'trades' : 'issues';
+      if (!S.items.some(x => x.kind === 'issue')) S.every = true;
+    } else if (r.src === 'MangaDex') {
+      let id = r.id, prefer = [], lang = 'en';
+      if (!id) { const c = (await mdGet(`/chapter/${r.chapterId}`, { 'includes[]': ['manga', 'scanlation_group'] })).data, rel = c.relationships || [];
+        id = (rel.find(x => x.type === 'manga') || {}).id; prefer = rel.filter(x => x.type === 'scanlation_group').map(x => x.id); lang = c.attributes.translatedLanguage || 'en'; }
+      if (!S.title) S.title = mdTitle((await mdGet('/manga/' + id)).data.attributes);
+      S.items = (await mdChapters(id, lang, prefer)).map(c => chapterItem(S.title, c, 'MangaDex'));
+      if (!S.items.length) throw new Error('MangaDex has no readable English chapters for this one (some are only on other sites).');
+    } else {
+      let id = r.id;
+      if (!id) { const m = (await wcText('/chapters/' + r.chapterId)).match(new RegExp(`/series/(${ULID})/`)); if (!m) throw new Error('Couldn\u2019t find the series for that chapter.'); id = m[1]; }
+      if (!S.title) { const h = parse(await wcText('/series/' + id)).querySelector('h1'); S.title = h ? h.textContent.trim() : 'Manga'; }
+      S.items = (await wcChapters(id)).map(c => chapterItem(S.title, c, 'WeebCentral'));
+      if (!S.items.length) throw new Error('WeebCentral shows no chapters for this series.');
+    }
+    S.dir = fileSafe(S.title);
+    const nums = S.items.filter(x => x.kind === S.what && x.num !== null).map(x => x.num);
+    if (nums.length) { S.from = String(Math.floor(Math.min(...nums))); S.to = String(Math.floor(Math.max(...nums))); }
+    markHave(S);
+  } catch (e) { S.err = errText(e); }
+  note(''); here();
+}
+function chapterItem(name, c, src) {
+  const n = chNum(c), N = fileSafe(name);
+  let file;
+  if (n === null) file = `${N} - ${fileSafe(c.title || 'Oneshot')}`;
+  else { const [w, f = ''] = String(c.chapter).trim().split('.'); file = `${N} Ch. ${String(parseInt(w || '0', 10)).padStart(3, '0')}${f.replace(/0+$/, '') ? '.' + f.replace(/0+$/, '') : ''}`; }
+  return { kind: 'chapter', label: n === null ? (c.title || 'Oneshot') : 'Chapter ' + c.chapter, file, id: c.id, num: n, src };
+}
+const bcSeriesLinks = url => withSite(async () => {
+  await sGo(url.split('#')[0] + '#chapters'); await sUntil(BC.hasLinks);
+  await sEval(BC.chapters);
+  for (let i = 0; i < 40 && !(await sEval(BC.someLinks)); i++) await sleep(250);       // the list can appear a moment after the tab opens
+  const found = new Map();
+  for (let n = 0; n < 300; n++) {
+    const links = await sEval(BC.links);
+    for (const [t, h] of links) if (!found.has(h)) found.set(h, t);
+    note(`Reading the issue list: ${found.size} so far`);
+    const first = links.length ? links[0][1] : null;
+    if (!(await sEval(BC.next))) break;
+    let changed = false;
+    for (let k = 0; k < 40; k++) { await sleep(250); try { const now = await sEval(BC.links); if (now.length && now[0][1] !== first) { changed = true; break; } } catch (e) { /* the page is changing */ } }
+    if (!changed) break;
+  }
+  if (!found.size) throw new Error('Batcave shows no issues for this series.');
+  return { links: [...found].map(([h, t]) => [t, h]), title: await sEval(BC.title).catch(() => '') };
+});
+function markHave(S) {
+  let names = []; try { names = JSON.parse(Native.comicsIn(S.dir) || '[]'); } catch (e) { /* none yet */ }
+  const have = new Set(names.map(n => n.replace(/\.\w{2,4}$/, '').toLowerCase()));
+  for (const x of S.items) if (have.has(x.file.toLowerCase())) x.st = x.st && x.st !== 'have' && x.st !== 'done' ? x.st : 'have';
+}
+
+/* ---- downloading ---- */
+function chosen(S) {
+  const want = S.src !== 'Batcave' ? ['chapter'] : S.what === 'both' ? ['issue', 'annual', 'trade', 'other'] : S.what === 'trades' ? ['trade'] : S.every ? ['issue', 'annual', 'other'] : ['issue'];
+  let l = S.items.filter(x => want.includes(x.kind));
+  if (!S.every && S.what !== 'both') {
+    const a = parseFloat(S.from), b = parseFloat(S.to);
+    if (isNaN(a) || isNaN(b)) return [];
+    l = l.filter(x => x.num !== null && x.num >= a && x.num < Math.floor(b) + 1);     // 10 to 20 also gets 10.5
+  }
+  return l;
+}
+function queue(S, list) {
+  let added = 0;
+  for (const x of list) { if (x.st === 'have' || x.st === 'done' || x.st === 'wait' || x.st === 'pages' || x.st === 'saving') continue;
+    x.st = 'wait'; x.why = ''; x.done = x.total = 0; SCR.queue.push({ S, x }); added++; }
+  if (!added) return toast(list.length ? 'Those are already in your library.' : 'Nothing matches those numbers.');
+  toast(`${added} added to the download list`); here(); work();
+}
+async function pagesFor(S, x) {
+  if (S.src === 'MangaDex') return { pages: await mdPages(x.id), browser: false };
+  if (S.src === 'WeebCentral') { const pages = await wcPages(x.id); return { pages, ref: `${WC}/chapters/${x.id}`, browser: true }; }
+  const pages = [], refs = [];
+  for (const [i, reader] of x.hrefs.entries()) {
+    if (x.hrefs.length > 1) note(`${x.label}: finding the pages of part ${i + 1} of ${x.hrefs.length}`);
+    const p = await bcReaderPages(reader);
+    if (!p.length) throw new Error('No pages found' + (x.hrefs.length > 1 ? ` in part ${i + 1}` : '') + '.');
+    pages.push(...p); refs.push(...p.map(() => reader));
+  }
+  return { pages, refs, browser: true };
+}
+const bcReaderPages = reader => withSite(async () => {
+  await sGo(reader); await sUntil(BC.ready, 90000); await sleep(600);
+  const found = new Map();
+  for (let stalls = 0, first = true; ;) {
+    const d = await sEval(BC.collect), before = found.size;
+    for (const [n, src] of d.pages) if (src && !src.startsWith('data:') && src.includes('batcave') && !found.has(n)) found.set(n, src);
+    if (first) {   // often the page code already lists every image in order: then no flipping is needed
+      first = false;
+      const listed = await sEval(BC.sourceUrls).catch(() => null);
+      if (listed && d.total && found.size && listed.length === d.total && [...found].every(([n, s]) => listed[n - 1] === s)) return listed;
+    }
+    if (d.total && found.size >= d.total) break;
+    stalls = found.size > before ? 0 : stalls + 1;
+    if (stalls >= 8 || SCR.stop) break;
+    await sEval(BC.turn, d.active, 6000).catch(() => false);
+    await sleep(150);
+  }
+  return [...found].sort((a, b) => a[0] - b[0]).map(e => e[1]);
+});
+const SG = {};
+function save(S, x, got) {
+  return new Promise(ok => {
+    const r = 'g' + ++sreq; SG[r] = { x, ok };
+    Native.grab(r, JSON.stringify({ dir: S.dir, name: x.file, pages: got.pages, refs: got.refs, ref: got.ref, browser: got.browser }));
+  });
+}
+async function work() {
+  if (SCR.running) return;
+  SCR.running = true; SCR.stop = false; Native.keepAwake(true);
+  const saving = new Set();
+  try {
+    for (let j; !SCR.stop && (j = SCR.queue.find(q => q.x.st === 'wait'));) {
+      const { S, x } = j; SCR.cur = j;
+      x.st = 'pages'; note(`${x.label}: finding the pages`); here();
+      try {
+        const got = await pagesFor(S, x);
+        x.st = 'saving'; x.done = 0; x.total = got.pages.length; note(''); here();
+        const p = save(S, x, got).then(() => saving.delete(p)); saving.add(p);   // the next one's pages are found meanwhile
+        while (saving.size >= 2) await Promise.race(saving);
+      } catch (e) { x.st = 'failed'; x.why = errText(e); here(); }
+    }
+    await Promise.all(saving);
+  } finally {
+    for (const q of SCR.queue) if (q.x.st === 'wait') q.x.st = '';
+    SCR.queue = SCR.queue.filter(q => ['pages', 'saving'].includes(q.x.st));
+    SCR.running = false; SCR.cur = null; note(''); Native.keepAwake(false); showSite(false); rescan(); here();
+  }
+}
+
+/* ---- screens ---- */
+let painted = 0;
+function here() {
+  const c = stack[stack.length - 1];
+  if (R || !c || !['scr', 'scrseries'].includes(c.s)) return;
+  const now = Date.now(); if (now - painted < 200) { clearTimeout(here.t); here.t = setTimeout(here, 220); return; }
+  painted = now;
+  const f = document.activeElement, keep = f && f.name && f.closest && f.closest('form') ? { n: f.name, v: f.value, s: f.selectionStart } : null;
+  render(true);
+  if (keep) { const el = $(`[name="${keep.n}"]`); if (el) { el.value = keep.v; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch (e) { /* not text */ } } }
+}
+function note(s) { SCR.note = s; here(); }
+const busyLine = () => SCR.note ? `<p class="soft scr-note">${esc(SCR.note)}</p>` : '';
+const STATE = { have: 'In your library', done: 'Saved', wait: 'Waiting', pages: 'Finding the pages', saving: 'Saving', failed: 'Didn\u2019t download' };
+Object.assign(screens, {
+  scr() {
+    const chips = SITES.map(s => `<button class="chip${SCR.sites[s] ? ' on' : ''}" type="button" data-act="scrsite" data-s="${s}" aria-pressed="${!!SCR.sites[s]}"><span>${SCR.sites[s] ? ic('ok') : ''}${s}</span></button>`).join('');
+    const list = SCR.searching ? '<p class="empty soft">Searching</p>' : !SCR.results ? `<p class="soft" style="padding:4px var(--pad) 0">Type a name, or paste a link to a series or chapter from one of these sites.</p>`
+      : SCR.results.length ? SCR.results.map((r, i) => row('find', r.title, [r.src, r.year, r.info].filter(Boolean).join(' \u00b7 '), `data-act="scropen" data-i="${i}"`)).join('') : '<p class="empty soft">Nothing found. Try a shorter name.</p>';
+    return title('Comic Scraper', 1) + `<form id="scrq" class="scr-form"><input name="q" type="search" enterkeyhint="search" placeholder="Batman, Teen Titans 2003, One Piece" value="${esc(SCR.q)}" autocomplete="off"><button class="btn hot">Search</button></form>
+      <div class="chips">${chips}</div>${busyLine()}${SCR.problems.map(p => `<p class="soft scr-bad">Couldn\u2019t search ${esc(p)}</p>`).join('')}<div>${list}</div>${queueLine()}`;
+  },
+  scrseries(S) {
+    if (S.err) return title(S.title || S.src, 1) + `<div class="empty"><h2>Couldn\u2019t open this</h2><p>${esc(S.err)}</p></div>`;
+    if (!S.items) return title(S.title || S.src, 1) + `<p class="empty soft">Reading the list from ${esc(S.src)}</p>${busyLine()}`;
+    const count = k => S.items.filter(x => x.kind === k).length, kinds = [['issue', 'issue'], ['annual', 'annual'], ['trade', 'trade'], ['other', 'special'], ['chapter', 'chapter']].filter(([k]) => count(k)).map(([k, n]) => `${count(k)} ${n}${count(k) === 1 ? '' : 's'}`).join(' \u00b7 ');
+    const bat = S.src === 'Batcave', what = bat ? `<div class="chips" role="radiogroup">${[['issues', 'Issues'], ['trades', 'Trades (TPBs)'], ['both', 'Both']].filter(([k]) => k === 'issues' || S.hasTrades).map(([k, n]) => `<button class="chip${S.what === k ? ' on' : ''}" type="button" role="radio" data-act="scrwhat" data-w="${k}" aria-checked="${S.what === k}"><span>${n}</span></button>`).join('')}</div>` : '';
+    const nums = S.what === 'trades' ? 'Trade numbers' : bat ? 'Issue numbers' : 'Chapter numbers', both = S.what === 'both';
+    const list = chosen(Object.assign({}, S, { every: true })), picked = new Set(chosen(S)), left = [...picked].filter(x => x.st !== 'have' && x.st !== 'done').length;
+    const items = list.map(x => { const st = x.st ? STATE[x.st] : '', pct = x.st === 'saving' && x.total ? Math.round(100 * x.done / x.total) : 0;
+      const sub = [st + (x.st === 'saving' ? ' ' + pct + '%' : ''), x.why, x.hrefs && x.hrefs.length > 1 ? x.hrefs.length + ' parts, saved as one' : ''].filter(Boolean).join(' \u00b7 ');
+      return `<div class="src"><button class="item" data-act="scrone" data-f="${esc(x.file)}"><div><b>${esc(x.label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${x.st === 'saving' ? `<div class="meter"><b style="width:${pct}%"></b></div>` : ''}</div><span class="state">${x.st === 'have' || x.st === 'done' ? ic('ok') : picked.has(x) && !x.st ? ic('get') : ''}</span></button></div>`; }).join('');
+    return title(S.title, 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${esc(S.src)} \u00b7 ${kinds}</p>
+      <form id="scrd" class="scr-opts">${what}
+        <label class="field">Folder in Comics<input name="dir" value="${esc(S.dir)}" autocomplete="off"></label>
+        ${both ? '<p class="soft">Gets every issue and every trade.</p>' : `<div class="scr-range"><label class="field">${nums}: from<input name="from" inputmode="decimal" value="${esc(S.from)}" ${S.every ? 'disabled' : ''}></label><label class="field">to<input name="to" inputmode="decimal" value="${esc(S.to)}" ${S.every ? 'disabled' : ''}></label></div>
+        <label class="scr-check"><input type="checkbox" name="every" ${S.every ? 'checked' : ''} data-act="screvery"> Every one (ignores the numbers)</label>`}
+        <button class="btn hot wide">${picked.size && !left ? 'All in your library' : `Download ${left ? left + ' ' : ''}${S.what === 'trades' ? 'trade' : bat ? 'comic' : 'chapter'}${left === 1 ? '' : 's'}`}</button>
+      </form>${busyLine()}${queueLine()}<p class="soft" style="padding:12px var(--pad) 4px">Tap one to get just that one.</p><div>${items}</div>`;
+  }
+});
+function queueLine() {
+  const busy = SCR.queue.filter(q => ['wait', 'pages', 'saving'].includes(q.x.st)).length;
+  return SCR.running || busy ? `<div class="bar2 scr-q"><span class="soft">${busy} left to download</span><button class="btn quiet" type="button" data-act="scrstop">Stop</button></div>` : '';
+}
+function readForm(S) {
+  const f = $('#scrd'); if (!f) return;
+  const v = Object.fromEntries(new FormData(f));
+  if (v.dir !== undefined) { const d = fileSafe(v.dir); if (d !== S.dir) { S.dir = d; markHave(S); } }
+  if (v.from !== undefined) S.from = v.from.trim();
+  if (v.to !== undefined) S.to = v.to.trim();
+}
+const curS = () => { const c = stack[stack.length - 1]; return c && c.s === 'scrseries' ? c.a : null; };
+Object.assign(act, {
+  scr: () => push('scr', {}),
+  scrsite: d => { SCR.sites[d.s] = !SCR.sites[d.s]; set.scrSites = SCR.sites; saveSet(); here(); },
+  scropen: d => { const r = SCR.results[+d.i]; if (r) openSeries(r); },
+  scrwhat: d => { const S = curS(); if (!S) return; readForm(S); S.what = d.w; if (d.w === 'trades') { const n = S.items.filter(x => x.kind === 'trade' && x.num !== null).map(x => x.num); S.from = n.length ? String(Math.min(...n)) : '1'; S.to = n.length ? String(Math.max(...n)) : '1'; }
+    else if (d.w === 'issues') { const n = S.items.filter(x => x.kind === 'issue').map(x => x.num); if (n.length) { S.from = String(Math.floor(Math.min(...n))); S.to = String(Math.floor(Math.max(...n))); } } render(true); },
+  screvery: (d, el) => { const S = curS(); if (!S) return; readForm(S); S.every = el.checked; render(true); },
+  scrone: d => { const S = curS(); if (!S) return; readForm(S); const x = S.items.find(i => i.file === d.f); if (x) queue(S, [x]); },
+  scrstop: () => { SCR.stop = true; toast('Stopping after the comics already saving'); }
+});
+document.addEventListener('submit', e => {
+  if (e.target.id === 'scrq') { e.preventDefault(); e.stopImmediatePropagation(); const q = new FormData(e.target).get('q') || ''; search(String(q)); }
+  if (e.target.id === 'scrd') { e.preventDefault(); e.stopImmediatePropagation(); const S = curS(); if (!S) return; readForm(S); queue(S, chosen(S)); }
+}, true);
+
+/* ---- messages from the phone ---- */
+const lbOn = LB.on;
+LB.on = (n, d) => {
+  if (n === 'site' || n === 'stext') { const w = SW[d.req]; if (w) w.ok(n === 'site' ? d.r : d); return; }
+  if (n === 'sprogress' || n === 'sdone' || n === 'sfail') {
+    const g = SG[d.req]; if (!g) return;
+    if (n === 'sprogress') { g.x.done = d.done; g.x.total = d.total; here(); return; }
+    delete SG[d.req];
+    if (n === 'sdone') { g.x.st = 'done'; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing'; }
+    else { g.x.st = 'failed'; g.x.why = d.why; }
+    g.ok(); here(); return;
+  }
+  lbOn(n, d);
+};

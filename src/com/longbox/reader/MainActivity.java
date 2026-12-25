@@ -25,6 +25,8 @@ public class MainActivity extends Activity implements Core.Platform {
     boolean reading;
     final ExecutorService work = Executors.newFixedThreadPool(3);
     final ExecutorService scans = Executors.newSingleThreadExecutor();
+    final ExecutorService grabs = Executors.newFixedThreadPool(2);   // Comic Scraper: comics saving at once
+    Site site;                                                       // Comic Scraper's browser for the comic sites
     private boolean hadAccess;
 
     @Override protected void onCreate(Bundle b) {
@@ -50,7 +52,12 @@ public class MainActivity extends Activity implements Core.Platform {
                 return !HOST.equals(Uri.parse(url).getHost());
             }
         });
-        setContentView(web);
+        site = new Site(this);
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(site.web, new android.widget.FrameLayout.LayoutParams(-1, -1));     // hidden behind the app
+        root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        root.addView(site.bar, new android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        setContentView(root);
         web.loadUrl("https://" + HOST + "/");
     }
 
@@ -124,10 +131,11 @@ public class MainActivity extends Activity implements Core.Platform {
         web.evaluateJavascript("window.LB&&LB.flush()", null);
         super.onPause();
     }
-    @Override protected void onDestroy() { work.shutdown(); scans.shutdown(); WebView w = web; web = null; w.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { work.shutdown(); scans.shutdown(); grabs.shutdownNow(); WebView w = web; web = null; w.destroy(); site.web.destroy(); super.onDestroy(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); emit("night", String.valueOf(night())); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }
     @Override public void onBackPressed() {
+        if (site != null && site.shown) { site.show(false); return; }
         web.evaluateJavascript("!!(window.LB&&LB.back())", new ValueCallback<String>() {
             public void onReceiveValue(String v) { if (!"true".equals(v)) moveTaskToBack(true); }
         });
@@ -287,6 +295,57 @@ public class MainActivity extends Activity implements Core.Platform {
         } finally { part.delete(); }
     }
 
+    // ---- Comic Scraper ------------------------------------------------------------------
+
+    static final String APP_AGENT = "Longbox/1.0 (Android comic reader)";
+
+    /** A plain request for a comic site. asBrowser: look like the site browser and carry its cookies. */
+    HttpURLConnection open(String url, boolean asBrowser, String referer, String accept) throws IOException {
+        for (int hop = 0; hop < 6; hop++) {
+            URL u = new URL(url);
+            if (!u.getProtocol().equals("http") && !u.getProtocol().equals("https")) throw new IOException("Unsupported link.");
+            HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000); c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", asBrowser ? site.agent : APP_AGENT);
+            if (accept != null) c.setRequestProperty("Accept", accept);
+            if (referer != null && referer.length() > 0) c.setRequestProperty("Referer", referer);
+            if (asBrowser) { String k = site.cookies(url); if (k != null) c.setRequestProperty("Cookie", k); }
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) {
+                url = new URL(u, c.getHeaderField("Location")).toString(); c.disconnect(); continue;
+            }
+            return c;
+        }
+        throw new IOException("Too many redirects.");
+    }
+
+    /** Downloads one comic's pages into a .cbz (see Grab). job: {dir, name, pages, refs, browser}. */
+    void grabComic(final String req, String json) throws Exception {
+        JSONObject j = new JSONObject(json);
+        JSONArray p = j.getJSONArray("pages"), r = j.optJSONArray("refs");
+        String[] urls = new String[p.length()], refs = new String[p.length()];
+        for (int i = 0; i < urls.length; i++) { urls[i] = p.getString(i); refs[i] = r != null ? r.optString(i, "") : j.optString("ref", ""); }
+        final boolean browser = j.optBoolean("browser", true);
+        int[] missing = new int[1];
+        final long[] last = new long[1];
+        File f = Grab.run(j.optString("dir"), j.getString("name"), urls, refs, comicsDir(), new Grab.Fetcher() {
+            public byte[] get(String url, String referer) throws IOException {
+                HttpURLConnection c = open(url, browser, referer, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+                if (c.getResponseCode() >= 400) { c.disconnect(); throw new IOException("error " + c.getResponseCode()); }
+                return capped(c.getInputStream(), 40 << 20);
+            }
+        }, new Grab.Progress() {
+            public void at(int done, int total) {
+                long now = SystemClock.uptimeMillis();
+                if (now - last[0] < 300 && done < total) return;
+                last[0] = now;
+                emit("sprogress", "{\"req\":" + Core.q(req) + ",\"done\":" + done + ",\"total\":" + total + "}");
+            }
+        }, missing);
+        emit("sdone", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + ",\"missing\":" + missing[0] + "}");
+    }
+
     // ---- saved data -------------------------------------------------------------------
 
     static final List<String> STORES = Arrays.asList("state", "settings", "catalogs");
@@ -359,6 +418,40 @@ public class MainActivity extends Activity implements Core.Platform {
                     });
                     emit("downloaded", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + "}");
                 } catch (Exception e) { emit("failed", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        // ---- Comic Scraper ----
+        @JavascriptInterface public void siteGo(String url) { site.go(url); }
+        @JavascriptInterface public void siteRun(String req, String expr) { site.run(req, expr); }
+        @JavascriptInterface public void siteForget(String req) { site.forget(req); }
+        @JavascriptInterface public void siteShow(boolean on) { site.show(on); }
+        @JavascriptInterface public String comicsIn(String dir) { return Grab.list(comicsDir(), dir); }
+        @JavascriptInterface public void keepAwake(final boolean on) {
+            runOnUiThread(new Runnable() { public void run() {
+                if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } });
+        }
+        /** A web page or API answer for the scraper, as text: {req, ok, code, text}. */
+        @JavascriptInterface public void fetchText(final String req, final String url, final boolean asBrowser, final String referer) {
+            work.execute(new Runnable() { public void run() {
+                String out;
+                try {
+                    HttpURLConnection c = open(url, asBrowser, referer, null);
+                    int code = c.getResponseCode();
+                    InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    String text = in == null ? "" : new String(capped(in, 16 << 20), "UTF-8");
+                    out = "{\"req\":" + Core.q(req) + ",\"ok\":" + (code < 400) + ",\"code\":" + code + ",\"text\":" + Core.q(text) + "}";
+                } catch (Exception e) { out = "{\"req\":" + Core.q(req) + ",\"ok\":false,\"code\":0,\"text\":" + Core.q(why(e)) + "}"; }
+                emit("stext", out);
+            } });
+        }
+        @JavascriptInterface public void grab(final String req, final String json) {
+            grabs.execute(new Runnable() { public void run() {
+                try {
+                    if (!MainActivity.this.hasAccess()) throw new IOException("Allow file access first so comics can be saved.");
+                    grabComic(req, json);
+                } catch (Exception e) { emit("sfail", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
             } });
         }
         @JavascriptInterface public void browse(final String url) {

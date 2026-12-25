@@ -87,7 +87,9 @@ const screens = {
   },
   get() {
     return title('Get comics') + `<p class="soft" style="padding:0 var(--pad) 14px">Everything you download goes to the Comics folder on your phone and shows up in your library.</p>
-    <section style="margin-top:6px"><header><h2>Free comic museums</h2></header>
+    <section style="margin-top:6px"><header><h2>Comic Scraper</h2></header>
+      ${row('find', 'Find a comic or manga', 'Search Batcave, MangaDex and WeebCentral, then get single issues, trades or chapters.', 'data-act="scr"')}</section>
+    <section><header><h2>Free comic museums</h2></header>
       ${row('globe', 'Digital Comic Museum', 'Golden Age comics, 1930s to 1950s. Free account needed to download.', 'data-act="site" data-u="https://digitalcomicmuseum.com/"')}
       ${row('globe', 'Comic Book Plus', 'Golden and Silver Age comics, pulps and strips. Free account needed to download.', 'data-act="site" data-u="https://comicbookplus.com/"')}</section>
     <section><header><h2>Download now, no account</h2></header>${PICKS.map((p, i) => row('get', p.t, p.d, `data-act="pick" data-i="${i}"`)).join('')}</section>

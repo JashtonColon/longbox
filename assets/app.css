@@ -137,3 +137,12 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:12px;height:32px;m
 @media(min-width:700px){:root{--pad:28px}#nav{inset:0 auto 0 0;width:92px;height:auto;flex-direction:column;justify-content:center;gap:20px;border-top:0;border-right:1px solid var(--line)}#nav button{flex:none;height:64px}#view{padding-left:92px;padding-bottom:32px}
  .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}.shelf .book{width:150px}.splash{height:min(52vw,62vh)}.row{height:250px}#toast{bottom:24px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Comic Scraper */
+.scr-form{display:flex;gap:10px;padding:0 var(--pad)}.scr-form input{flex:1;min-width:0;height:52px;border:1px solid var(--line);border-radius:26px;background:var(--board);padding:0 18px;color:inherit;font:inherit}
+.chip span svg{width:16px;height:16px}
+.scr-note{padding:6px var(--pad) 2px;font-size:14px}.scr-bad{padding:2px var(--pad);font-size:14px;color:var(--red)}
+.scr-opts{padding:0 var(--pad) 6px}.scr-opts .chips{padding:0 0 4px}.scr-opts .btn{margin-top:16px}.scr-opts>.soft{margin-top:12px}
+.scr-range{display:flex;gap:12px}.scr-range .field{flex:1}.scr-range input:disabled{opacity:.45}
+.scr-check{display:flex;align-items:center;gap:10px;min-height:48px;margin-top:6px;font-weight:600}.scr-check input{width:22px;height:22px;accent-color:var(--yellow)}
+.scr-q{margin-top:10px}

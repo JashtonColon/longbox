@@ -13,6 +13,14 @@ mix = sys.argv[1] + '/phone/Comics/X-Men Mix'
 os.makedirs(mix, exist_ok=True)
 for t in ['New Mutants', 'New X-Men']:
     for n in [1, 2, 3, 10]: shutil.copy(src, f'{mix}/{t} {n:03d}.cbz')
+# Comic Scraper's layout for big runs: number folders, Annuals, Trades; and a volume folder named "1"
+tt = sys.argv[1] + '/phone/Comics/Teen Titans (2003)'
+for sub, names in [('001-100', ['Teen Titans (2003) #001', 'Teen Titans (2003) #002']), ('101-200', ['Teen Titans (2003) #101']),
+                   ('Annuals', ['Teen Titans (2003) Annual #01']), ('Trades', ['Teen Titans (2003) - 2017 Edition TPB 01'])]:
+    os.makedirs(f'{tt}/{sub}', exist_ok=True)
+    for n in names: shutil.copy(src, f'{tt}/{sub}/{n}.cbz')
+bb = sys.argv[1] + '/phone/Comics/Blood Blockade Battlefront/1'
+os.makedirs(bb, exist_ok=True); shutil.copy(src, f'{bb}/Blood Blockade Battlefront v01.cbz')
 
 async def main():
     async with async_playwright() as p:
@@ -35,6 +43,17 @@ async def main():
         await pg.screenshot(path=S + 'f01-two-titles.png')
         await J("view.scrollTop=0; pop()"); await w(300)
         ok('one heading-less grid for one title', await J("push('series','Harbor Lights'), document.querySelectorAll('h2.title-run').length") == 0)
+
+        # number folders belong to the series above them
+        keys = await J("Object.keys(series)")
+        ok('number, Annuals and Trades folders are one series', 'Teen Titans (2003)' in keys and not any(k in keys for k in ['001-100', '101-200', 'Annuals', 'Trades']), keys)
+        ok('all five in it', await J("books.filter(b => /\\/(001-100|101-200|Annuals|Trades)$/.test(b.dir) && b.dir.includes('Teen Titans (2003)')).every(b => b.series === 'Teen Titans (2003)')") and await J("books.filter(b => /\\/(001-100|101-200|Annuals|Trades)$/.test(b.dir)).length") == 5)
+        ok('a volume folder named "1" too', 'Blood Blockade Battlefront' in keys and '1' not in keys, keys)
+        # the library's buttons stay on one line each
+        await J("act.tab({t:'library'})"); await w(400)
+        hs = await J("[...document.querySelectorAll('.bar2.tools .pick')].map(e => [e.textContent.trim(), Math.round(e.getBoundingClientRect().height), e.scrollWidth <= e.clientWidth + 1])")
+        ok('library buttons: one line each', all(h <= 50 and fits for _, h, fits in hs), hs)
+        await pg.screenshot(path=S + 'f02-toolbar.png', clip={'x': 0, 'y': 0, 'width': 392, 'height': 330})
 
         # swipe a book's sheet down
         cdp = await cx.new_cdp_session(pg)
@@ -73,7 +92,7 @@ async def main():
         ok('then closes from the top', not await isopen())
         ok('no page errors', not errs, errs)
         await b.close()
-    shutil.rmtree(mix)
+    shutil.rmtree(mix); shutil.rmtree(tt); shutil.rmtree(os.path.dirname(bb))
     print(f'{sum(res)}/{len(res)} passed'); sys.exit(0 if all(res) else 1)
 
 asyncio.run(main())

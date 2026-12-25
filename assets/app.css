@@ -160,3 +160,4 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:12px;height:32px;m
 .ord{display:flex;align-items:center}.ord .item{flex:1;min-width:0}.ord-tools{display:flex;flex:none}.ord-tools .icon{width:40px}.ord .item[disabled]{opacity:.55}
 .steps{margin:6px 0 14px;padding-left:22px;font-size:15px;line-height:1.5}.steps li{margin:4px 0}
 .drv-code{font:700 34px/1 Figtree,system-ui,sans-serif;letter-spacing:.12em;text-align:center;padding:18px;border-radius:18px;background:var(--paper);margin-bottom:16px;user-select:all;-webkit-user-select:all}
+.bar2.tools{flex-wrap:wrap;justify-content:flex-start;gap:0 18px}.bar2.tools .pick{white-space:nowrap;flex:none}.bar2.tools .pick svg{width:20px;height:20px;margin-right:6px}

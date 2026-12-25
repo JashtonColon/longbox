@@ -25,6 +25,14 @@ const st = id => state.books[id] || {};
 
 let live = false, books = [], byId = {}, series = {}, scanned = false, tab = 'home', stack = [], filter = 'all', query = '';
 
+/* Comic Scraper (and people) split big runs into number folders ("001-100", "1-50", "1") and keep
+   annuals and trades in their own: those belong to the series in the folder above */
+const INNER = /^(\d{1,5}(\s*-\s*\d{1,5})?|annuals?|trades?|tpbs?|other|oneshots?|one-shots?|specials?)$/i;
+function seriesFolder(dir) {
+  const parts = dir.split('/').filter(Boolean);
+  while (parts.length > 1 && INNER.test(parts[parts.length - 1].trim())) parts.pop();
+  return parts[parts.length - 1] || '';
+}
 const GENERIC = /^(comics?|downloads?|documents?|books?|manga|cbz|cbr|0|sdcard|emulated|bluetooth|telegram|finalcomics|[0-9a-f]{4}-[0-9a-f]{4})$/i;
 function clean(raw) {
   const s = raw.replace(/_/g, ' ').replace(/\s*[\[(][^\])]*[\])]/g, ' ').replace(/([a-z])([A-Z][a-z])/g, '$1 $2').replace(/\s+/g, ' ').trim() || raw;
@@ -33,7 +41,7 @@ function clean(raw) {
 }
 function shelve(list) {
   books = list.map(b => {
-    const c = clean(b.name), folder = b.dir.split('/').pop();
+    const c = clean(b.name), folder = seriesFolder(b.dir);
     return { ...b, title: c.title, no: c.no, run: c.run, series: GENERIC.test(folder) || set.folders.includes(b.dir) ? c.run : folder };
   });
   byId = {}; series = {};
@@ -80,7 +88,7 @@ const screens = {
     if (!Native.hasAccess()) return welcome();
     return title('Library') + `<label class="find">${ic('find')}<input id="q" type="search" placeholder="Search ${books.length} books" value="${esc(query)}" aria-label="Search your books"></label>
     <div class="chips">${[['all', 'All'], ['new', 'Unread'], ['going', 'Reading'], ['done', 'Finished'], ['rated', 'Rated']].map(([k, t]) => `<button class="chip ${filter === k ? 'on' : ''}" aria-pressed="${filter === k}" data-act="filter" data-f="${k}"><span>${t}</span></button>`).join('')}</div>
-    <div class="bar2"><label class="pick">Sort by&nbsp;<select id="sort">${[['name', 'name'], ['added', 'newest'], ['read', 'last read'], ['stars', 'rating']].map(([k, t]) => `<option value="${k}" ${set.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="pick" data-act="group">${set.group === 'series' ? 'Show every issue' : 'Group by series'}</button><button class="pick" data-act="orders">${ic('list')}Reading orders</button></div><div id="found">${found()}</div>`;
+    <div class="bar2 tools"><label class="pick">Sort by&nbsp;<select id="sort">${[['name', 'name'], ['added', 'newest'], ['read', 'last read'], ['stars', 'rating']].map(([k, t]) => `<option value="${k}" ${set.sort === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="pick" data-act="group" aria-label="${set.group === 'series' ? 'Show every issue' : 'Group by series'}">${set.group === 'series' ? 'All issues' : 'By series'}</button><button class="pick" data-act="orders">${ic('list')}Reading orders</button></div><div id="found">${found()}</div>`;
   },
   series(k) {
     const l = series[k]; if (!l) return title('Library') + '<p class="empty soft">These books are no longer on your phone.</p>';

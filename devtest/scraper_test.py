@@ -180,6 +180,7 @@ async def main():
             return False
 
         await pg.goto(f'http://localhost:{PORT}/'); await w(1500)
+        await pg.evaluate("set.saveAsked = true; saveSet()")       # the "where should downloads go?" question is tested in features_test
         await J("act.tab({t:'get'})"); await w(300); await shot('01-get')
         ok('Comic Scraper row on Get comics', await J("!!document.querySelector('[data-act=scr]')"))
         await J("act.scr()"); await w(300)

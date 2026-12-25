@@ -130,7 +130,14 @@ public class MainActivity extends Activity implements Core.Platform {
         }
         return out;
     }
-    static File comicsDir() { File d = new File(Environment.getExternalStorageDirectory(), "Comics"); d.mkdirs(); return d; }
+    /** Where downloads go: Phone storage/Comics unless you chose another folder (Settings > Save downloads in). */
+    static volatile File saveRoot;
+    static File defaultComics() { return new File(Environment.getExternalStorageDirectory(), "Comics"); }
+    static File comicsDir() {
+        File r = saveRoot;
+        if (r != null && (r.isDirectory() || r.mkdirs())) return r;
+        File d = defaultComics(); d.mkdirs(); return d;
+    }
 
     // ---- lifecycle -------------------------------------------------------------
 
@@ -366,12 +373,12 @@ public class MainActivity extends Activity implements Core.Platform {
                 emit("sprogress", "{\"req\":" + Core.q(req) + ",\"done\":" + done + ",\"total\":" + total + "}");
             }
         }, missing, info);
-        emit("sdone", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + ",\"missing\":" + missing[0] + "}");
+        emit("sdone", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + ",\"path\":" + Core.q(f.getAbsolutePath()) + ",\"bytes\":" + f.length() + ",\"missing\":" + missing[0] + "}");
     }
 
     // ---- saved data -------------------------------------------------------------------
 
-    static final List<String> STORES = Arrays.asList("state", "settings", "catalogs", "follows", "lists", "orders", "meta");
+    static final List<String> STORES = Arrays.asList("state", "settings", "catalogs", "follows", "lists", "orders", "meta", "debuglog");
     String load(String n) {
         if (!STORES.contains(n)) return "";
         try { return new String(Core.readAll(new FileInputStream(new File(getFilesDir(), n + ".json"))), "UTF-8"); }
@@ -406,6 +413,24 @@ public class MainActivity extends Activity implements Core.Platform {
             return b.append("]").toString();
         }
         @JavascriptInterface public String listDirs(String p) { return core.listDirs(p); }
+        /** Use this folder for downloads ("" = Phone storage/Comics). Returns "" or why it can't be used. */
+        @JavascriptInterface public String setSaveRoot(String p) {
+            if (p == null || p.trim().length() == 0) { saveRoot = null; return ""; }
+            try {
+                File f = new File(p.trim()).getCanonicalFile();
+                boolean inside = false;
+                for (File v : MainActivity.this.volumes()) { String root = v.getCanonicalPath(); if (f.getPath().equals(root) || f.getPath().startsWith(root + "/")) inside = true; }
+                if (!inside) return "That folder isn't on the phone's storage or SD card.";
+                if (!f.isDirectory() && !f.mkdirs()) return "Longbox can't make that folder.";
+                File t = new File(f, ".longbox-write-test");
+                try { new FileOutputStream(t).close(); } catch (IOException e) { return "Android doesn't let Longbox save in that folder. Pick one on the phone's storage."; }
+                t.delete();
+                saveRoot = f;
+                return "";
+            } catch (IOException e) { return why(e); }
+        }
+        @JavascriptInterface public String saveRoot() { return comicsDir().getAbsolutePath(); }
+        @JavascriptInterface public String defaultComics() { return MainActivity.defaultComics().getAbsolutePath(); }
         @JavascriptInterface public boolean remove(String id) { return core.delete(id); }
         @JavascriptInterface public void look(final boolean isDark, final String color, final boolean isReading) {
             runOnUiThread(new Runnable() { public void run() {
@@ -489,6 +514,25 @@ public class MainActivity extends Activity implements Core.Platform {
                     });
                     emit("downloaded", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + "}");
                 } catch (Exception e) { emit("failed", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        // ---- the debug log ----
+        @JavascriptInterface public String debugInfo() {
+            File c = comicsDir();
+            long free = -1; try { free = c.getUsableSpace() / 1048576; } catch (Exception e) { /* unknown */ }
+            return "{\"version\":" + Core.q(upd.version()) + ",\"android\":" + Core.q(Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")") + ",\"model\":" + Core.q(Build.MANUFACTURER + " " + Build.MODEL)
+                + ",\"comics\":" + Core.q(c.getAbsolutePath()) + ",\"exists\":" + c.isDirectory() + ",\"write\":" + c.canWrite() + ",\"access\":" + MainActivity.this.hasAccess() + ",\"freeMB\":" + free + "}";
+        }
+        @JavascriptInterface public void copyText(final String t) {
+            runOnUiThread(new Runnable() { public void run() {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Longbox debug log", t));
+            } });
+        }
+        @JavascriptInterface public void shareText(final String subject, final String t) {
+            runOnUiThread(new Runnable() { public void run() {
+                Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, t.length() > 400000 ? t.substring(t.length() - 400000) : t);
+                try { startActivity(Intent.createChooser(i, subject)); } catch (Exception e) { /* nothing to share with */ }
             } });
         }
         // ---- running in the background ----

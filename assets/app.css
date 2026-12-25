@@ -169,3 +169,7 @@ body:has(#dlbar:not([hidden])) #view{padding-bottom:calc(var(--navh) + 104px)}
 @media(min-width:700px){#dlbar{left:104px;right:auto;width:420px;bottom:16px}}
 body:has(#dlbar:not([hidden])) #toast{bottom:calc(var(--navh) + 82px)}
 @media(min-width:700px){body:has(#dlbar:not([hidden])) #toast{bottom:90px}}
+.dbg-facts{margin:0 var(--pad) 12px;padding:12px 14px;border-radius:16px;background:var(--board);font-size:14px;display:grid;gap:6px}.dbg-facts div{display:grid;grid-template-columns:110px 1fr;gap:8px}.dbg-facts span{color:var(--soft)}.dbg-facts b{font-weight:600;overflow-wrap:anywhere}
+.dbg{padding:0 var(--pad) 20px;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace}.dbg-l{padding:5px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.dbg-l time{color:var(--soft)}.dbg-l i{font-style:normal;font-weight:700}
+.dbg-out{margin:8px var(--pad) 10px;padding:10px 12px;border-radius:12px;background:var(--board);font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.scr-where{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin:4px 0 0;font-size:14px;overflow-wrap:anywhere}.scr-where .pick{min-height:40px}

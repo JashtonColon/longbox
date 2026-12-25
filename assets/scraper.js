@@ -11,7 +11,8 @@
 const SCR = {
   q: '', sites: Object.assign({ Batcave: true, MangaDex: true, WeebCentral: true }, set.scrSites || {}),
   results: null, searching: false, problems: [], queue: [], running: false, stop: false, note: '', cur: null,
-  log: []           // finished this session (saved or failed), newest last, for the Downloads screen
+  log: [],          // finished this session (saved or failed), newest last, for the Downloads screen
+  verify: []        // saved since the last library scan: checked to be in the library after it
 };
 const SITES = ['Batcave', 'MangaDex', 'WeebCentral'];
 /* the page's own timers slow to a crawl with the screen off, so waits also ask the phone (Native.later) */
@@ -58,6 +59,7 @@ async function sGo(url, ms = 60000) {
   const tag = 't' + Math.random().toString(36).slice(2);
   let here = '';
   try { here = await sEval(`(window.__lb='${tag}', location.href)`, null, 3000); } catch (e) { /* page still loading */ }
+  dbg('site', 'Opening ' + url);
   Native.siteGo(url);
   if (here && here.split('#')[0] === url.split('#')[0]) { await sleep(900); return; }   // only the #part changes
   for (const end = Date.now() + ms; Date.now() < end;) {
@@ -65,6 +67,7 @@ async function sGo(url, ms = 60000) {
     try { const [t, rs, href] = await sEval("[window.__lb||'', document.readyState, location.href]", null, 3000); if (t !== tag && rs !== 'loading' && href !== 'about:blank') return; }
     catch (e) { /* still loading */ }
   }
+  dbg('error', 'The page didn\u2019t load: ' + url);
   throw new Error('The page didn\u2019t load.');
 }
 /** Wait for `js` to be true on the page. If it isn't after 12 seconds it's almost always a
@@ -73,8 +76,10 @@ async function sUntil(js, ms = 45000) {
   const check = async () => { try { return !!(await sEval(js, null, 5000)); } catch (e) { return false; } };
   for (const end = Date.now() + 12000; Date.now() < end;) { if (await check()) return; await sleep(400); }
   note('The site wants a \u201cverify you are human\u201d check. Tap it in the page that opened.'); showSite(true);
+  const t0 = Date.now(); dbg('site', 'Not ready after 12 s: showing the page for a \u201cverify you are human\u201d check');
   try {
-    for (const end = Date.now() + Math.max(ms, 120000); Date.now() < end;) { if (await check()) { note(''); return; } await sleep(500); }
+    for (const end = Date.now() + Math.max(ms, 120000); Date.now() < end;) { if (await check()) { note(''); dbg('site', `Page ready after the check (${Math.round((Date.now() - t0) / 1000)} s)`); return; } await sleep(500); }
+    dbg('error', 'The page never finished loading (waited ' + Math.round((Date.now() - t0) / 1000) + ' s after showing it)');
     throw new Error('The page never finished loading.');
   } finally { showSite(false); }
 }
@@ -400,6 +405,10 @@ async function loadSeries(S) {
     }
     S.dir = S.dir || fileSafe(S.title);
   }
+  const n = k => S.items.filter(x => x.kind === k).length;
+  dbg('scraper', `Series \u201c${S.title}\u201d (${S.src}): ${n('issue')} issues, ${n('annual')} annuals, ${n('trade')} trades, ${n('other')} specials, ${n('chapter')} chapters. Folder: Comics/${S.dir}`);
+  const tr = S.items.filter(x => x.kind === 'trade');
+  if (tr.length) dbg('scraper', 'Trades: ' + tr.map(x => `${x.label} [number ${x.num ?? 'none'}, ${(x.hrefs || []).length} part${(x.hrefs || []).length === 1 ? '' : 's'}] -> ${x.file}`).join('; '));
 }
 function chapterItem(name, c, src) {
   const n = chNum(c), N = fileSafe(name);
@@ -430,6 +439,7 @@ function markHave(S) {
   let names = []; try { names = JSON.parse(Native.comicsIn(S.dir) || '[]'); } catch (e) { /* none yet */ }
   const have = new Set(names.map(n => n.replace(/\.\w{2,4}$/, '').toLowerCase()));
   for (const x of S.items) if (have.has(x.file.toLowerCase())) x.st = x.st && x.st !== 'have' && x.st !== 'done' ? x.st : 'have';
+  dbg('scraper', `Comics/${S.dir} has ${names.length} file${names.length === 1 ? '' : 's'}; ${S.items.filter(x => x.st === 'have').length} of this series' ${S.items.length} already in it`);
 }
 
 /* ---- downloading ---- */
@@ -444,23 +454,27 @@ function chosen(S) {
   return l;
 }
 function queue(S, list, quiet) {
+  if (!quiet && !set.saveAsked && list.length && typeof askSave === 'function') return askSave(() => queue(S, list, quiet));
   let added = 0;
   for (const x of list) { if (x.st === 'have' || x.st === 'done' || x.st === 'wait' || x.st === 'pages' || x.st === 'saving') continue;
     x.st = 'wait'; x.why = ''; x.done = x.total = 0; SCR.queue.push({ S, x }); added++; }
+  const skip = list.filter(x => !SCR.queue.some(q => q.x === x && q.x.st === 'wait'));
+  dbg('scraper', `Queued ${added} for Comics/${S.dir}${list.length - added ? `; left out ${list.length - added} (${skip.map(x => `${x.label}: ${STATE[x.st] || x.st}`).slice(0, 12).join(', ')})` : ''}`);
   if (!added) return quiet ? null : toast(list.length ? 'Those are already in your library.' : 'Nothing matches those numbers.');
   if (!quiet) toast(`${added} added to the download list`); here(); work();
 }
 async function pagesFor(S, x) {
   if (S.src === 'MangaDex') return { pages: await mdPages(x.id), browser: false };
   if (S.src === 'WeebCentral') { const pages = await wcPages(x.id); return { pages, ref: `${WC}/chapters/${x.id}`, browser: true }; }
-  const pages = [], refs = [];
+  const pages = [], refs = [], parts = [];
   for (const [i, reader] of x.hrefs.entries()) {
     if (x.hrefs.length > 1) note(`${x.label}: finding the pages of part ${i + 1} of ${x.hrefs.length}`);
     const p = await bcReaderPages(reader);
+    dbg('scraper', `${x.label}${x.hrefs.length > 1 ? ` part ${i + 1}` : ''}: ${p.length} pages at ${reader}`);
     if (!p.length) throw new Error('No pages found' + (x.hrefs.length > 1 ? ` in part ${i + 1}` : '') + '.');
-    pages.push(...p); refs.push(...p.map(() => reader));
+    pages.push(...p); refs.push(...p.map(() => reader)); parts.push(p.length);
   }
-  return { pages, refs, browser: true };
+  return { pages, refs, browser: true, parts: parts.length > 1 ? parts : null };
 }
 const bcReaderPages = reader => withSite(async () => {
   await sGo(reader); await sUntil(BC.ready, 90000); await sleep(600);
@@ -507,7 +521,8 @@ function comicInfo(S, x, pages) {
 }
 function save(S, x, got) {
   return new Promise(ok => {
-    const r = 'g' + ++sreq; SG[r] = { x, ok };
+    const r = 'g' + ++sreq; SG[r] = { x, ok, S };
+    dbg('save', `Saving ${x.file}.cbz into Comics/${S.dir} (${got.pages.length} pages)`);
     Native.grab(r, JSON.stringify({ dir: S.dir, name: x.file, pages: got.pages, refs: got.refs, ref: got.ref, browser: got.browser, info: comicInfo(S, x, got.pages.length) }));
   });
 }
@@ -529,11 +544,13 @@ async function work() {
       const { S, x } = j; SCR.cur = j;
       x.st = 'pages'; note(`${x.label}: finding the pages`); here();
       try {
+        dbg('scraper', `${S.title} ${x.label}: finding the pages${(x.hrefs || []).length > 1 ? ` of ${x.hrefs.length} parts` : ''}`);
         const got = await pagesFor(S, x);
+        dbg('scraper', `${x.label}: ${got.pages.length} pages found${got.parts ? ' (' + got.parts.join(' + ') + ' per part)' : ''}`);
         x.st = 'saving'; x.done = 0; x.total = got.pages.length; note(''); here();
         const p = save(S, x, got).then(() => saving.delete(p)); saving.add(p);   // the next one's pages are found meanwhile
         while (saving.size >= 2) await Promise.race(saving);
-      } catch (e) { x.st = 'failed'; x.why = errText(e); j.at = Date.now(); BGN.failed++; here(); }
+      } catch (e) { x.st = 'failed'; x.why = errText(e); j.at = Date.now(); BGN.failed++; dbg('error', `${S.title} ${x.label}: ${x.why}`); here(); }
       bgTick();
     }
     await Promise.all(saving);
@@ -544,6 +561,7 @@ async function work() {
     SCR.queue = SCR.queue.filter(q => ['pages', 'saving'].includes(q.x.st));
     SCR.running = false; SCR.cur = null; note(''); Native.keepAwake(false); showSite(false); rescan(); here();
     if (Native.bgStop) Native.bgStop();
+    dbg('scraper', `Download list finished: ${BGN.saved} saved, ${BGN.failed} didn\u2019t download. Scanning the library`);
     if (BGN.saved || BGN.failed) {
       const msg = `${BGN.saved} comic${BGN.saved === 1 ? '' : 's'} saved${BGN.failed ? `, ${BGN.failed} didn\u2019t download` : ''}`;
       if (document.visibilityState === 'hidden' && Native.tell) Native.tell('Downloads finished', msg); else toast(msg);
@@ -584,7 +602,7 @@ screens.downloads = () => {
     return `<div class="src"><button class="item" ${retry || 'disabled'}><div><b>${esc(x.title)}</b><small${x.st === 'failed' ? ' class="bad-text"' : ''}>${esc(sub)}${retry ? ' \u00b7 Tap to try again' : ''}</small>${x.st === 'saving' ? `<div class="meter"><b style="width:${pct}%"></b></div>` : ''}</div><span class="state">${x.st === 'done' ? ic('ok') : x.st === 'failed' ? ic('x') : ''}</span></button></div>`;
   };
   return title('Downloads', 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${k.left ? `${k.left} left` : 'Nothing downloading'}${k.saved ? ` \u00b7 ${k.saved} saved` : ''}${k.failed ? ` \u00b7 ${k.failed} didn\u2019t download` : ''}${k.left ? '. They keep going with the screen off.' : ''}</p>
-    <div class="btns" style="padding:0 var(--pad) 10px">${SCR.running ? `<button class="btn" data-act="scrstop">${SCR.stop ? 'Stopping\u2026' : 'Stop'}</button>` : ''}${fin.length ? `<button class="btn quiet" data-act="dlclear">Clear finished</button>` : ''}${k.failed ? `<button class="btn quiet" data-act="dlretryall">Try the failed ones again</button>` : ''}</div>
+    <div class="btns" style="padding:0 var(--pad) 10px">${SCR.running ? `<button class="btn" data-act="scrstop">${SCR.stop ? 'Stopping\u2026' : 'Stop'}</button>` : ''}${fin.length ? `<button class="btn quiet" data-act="dlclear">Clear finished</button>` : ''}${k.failed ? `<button class="btn quiet" data-act="dlretryall">Try the failed ones again</button>` : ''}<button class="btn quiet" data-act="debug">Debug log</button></div>
     ${/finding the pages$/.test(SCR.note) ? '' : busyLine()}
     ${now.length ? `<h3 class="dl-h">Now</h3>${now.map(line).join('')}` : ''}
     ${wait.length ? `<h3 class="dl-h">Waiting \u00b7 ${wait.length}</h3>${wait.slice(0, 40).map(line).join('')}${wait.length > 40 ? `<p class="soft" style="padding:8px var(--pad)">and ${wait.length - 40} more</p>` : ''}` : ''}
@@ -635,7 +653,8 @@ Object.assign(screens, {
       return `<div class="src"><button class="item" data-act="scrone" data-f="${esc(x.file)}"><div><b>${esc(x.label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${x.st === 'saving' ? `<div class="meter"><b style="width:${pct}%"></b></div>` : ''}</div><span class="state">${x.st === 'have' || x.st === 'done' ? ic('ok') : picked.has(x) && !x.st ? ic('get') : ''}</span></button></div>`; }).join('');
     return title(S.title, 1) + `<div class="bar2 scr-head"><p class="soft">${esc(S.src)} \u00b7 ${kinds}</p>${typeof FOLLOW === 'object' ? FOLLOW.button(S) : ''}</div>
       <form id="scrd" class="scr-opts">${what}
-        <label class="field">Folder in Comics<input name="dir" value="${esc(S.dir)}" autocomplete="off"></label>
+        <label class="field">Folder<input name="dir" value="${esc(S.dir)}" autocomplete="off"></label>
+        <p class="soft scr-where">Saved in ${esc(where(Native.saveRoot ? Native.saveRoot() : ''))} \u203a ${esc(S.dir)} <button class="pick" type="button" data-act="savewhere">Change</button></p>
         ${both ? '<p class="soft">Gets every issue and every trade.</p>' : `<div class="scr-range"><label class="field">${nums}: from<input name="from" inputmode="decimal" value="${esc(S.from)}" ${S.every ? 'disabled' : ''}></label><label class="field">to<input name="to" inputmode="decimal" value="${esc(S.to)}" ${S.every ? 'disabled' : ''}></label></div>
         <label class="scr-check"><input type="checkbox" name="every" ${S.every ? 'checked' : ''} data-act="screvery"> Every one (ignores the numbers)</label>`}
         <button class="btn hot wide">${picked.size && !left ? 'All in your library' : `Download ${left ? left + ' ' : ''}${S.what === 'trades' ? 'trade' : bat ? 'comic' : 'chapter'}${left === 1 ? '' : 's'}`}</button>
@@ -661,12 +680,14 @@ Object.assign(act, {
   scrwhat: d => { const S = curS(); if (!S) return; readForm(S); S.what = d.w; if (d.w === 'trades') { const n = S.items.filter(x => x.kind === 'trade' && x.num !== null).map(x => x.num); S.from = n.length ? String(Math.min(...n)) : '1'; S.to = n.length ? String(Math.max(...n)) : '1'; }
     else if (d.w === 'issues') { const n = S.items.filter(x => x.kind === 'issue').map(x => x.num); if (n.length) { S.from = String(Math.floor(Math.min(...n))); S.to = String(Math.floor(Math.max(...n))); } } render(true); },
   screvery: (d, el) => { const S = curS(); if (!S) return; readForm(S); S.every = el.checked; render(true); },
-  scrone: d => { const S = curS(); if (!S) return; readForm(S); const x = S.items.find(i => i.file === d.f); if (x) queue(S, [x]); },
+  scrone: d => { const S = curS(); if (!S) return; readForm(S); const x = S.items.find(i => i.file === d.f); if (x) { dbg('scraper', 'Get just this one: ' + x.label); queue(S, [x]); } },
   scrstop: () => { SCR.stop = true; toast('Stopping after the comics already saving'); }
 });
 document.addEventListener('submit', e => {
   if (e.target.id === 'scrq') { e.preventDefault(); e.stopImmediatePropagation(); const q = new FormData(e.target).get('q') || ''; search(String(q)); }
-  if (e.target.id === 'scrd') { e.preventDefault(); e.stopImmediatePropagation(); const S = curS(); if (!S) return; readForm(S); queue(S, chosen(S)); }
+  if (e.target.id === 'scrd') { e.preventDefault(); e.stopImmediatePropagation(); const S = curS(); if (!S) return; readForm(S);
+    const c = chosen(S); dbg('scraper', `Download pressed: ${S.what}${S.what === 'both' ? '' : S.every ? ', every one' : `, numbers ${S.from} to ${S.to}`}. Picked ${c.length}: ${c.slice(0, 10).map(x => x.label).join(', ')}${c.length > 10 ? '\u2026' : ''}`);
+    queue(S, c); }
 }, true);
 
 /* ---- messages from the phone ---- */
@@ -681,9 +702,17 @@ LB.on = (n, d) => {
     if (n === 'sprogress') { g.x.done = d.done; g.x.total = d.total; here(); bgTick(); return; }
     delete SG[d.req];
     for (const q of SCR.queue) if (q.x === g.x) q.at = Date.now();
-    if (n === 'sdone') { g.x.st = 'done'; BGN.saved++; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing'; }
-    else { g.x.st = 'failed'; g.x.why = d.why; BGN.failed++; }
+    if (n === 'sdone') { g.x.st = 'done'; BGN.saved++; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing';
+      dbg('save', `Saved ${d.path || d.file}${d.bytes ? ` (${(d.bytes / 1048576).toFixed(1)} MB)` : ''}${d.missing ? `, ${d.missing} pages missing` : ''}`); SCR.verify.push({ name: String(d.file || '').replace(/\.\w{2,4}$/, ''), dir: g.S ? g.S.dir : '' }); }
+    else { g.x.st = 'failed'; g.x.why = d.why; BGN.failed++; dbg('error', `Couldn\u2019t save ${g.x.file}: ${d.why}`); }
     g.ok(); here(); bgTick(); return;
   }
   lbOn(n, d);
+  if (n === 'scan') {
+    dbg('library', `Library scanned: ${books.length} books in ${Object.keys(series).length} series`);
+    for (const v of SCR.verify.splice(0)) {
+      const b = books.find(x => x.name === v.name && x.dir.split('/').includes(v.dir.split('/')[0]));
+      dbg(b ? 'library' : 'error', b ? `In the library: ${v.name}, in series \u201c${b.series}\u201d (${b.dir})` : `${v.name} was saved but isn\u2019t in the library. Is the Comics folder scanned? (Settings > Folders)`);
+    }
+  }
 };

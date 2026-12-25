@@ -174,16 +174,43 @@ function settings() {
   <div class="menu"><b style="display:block;padding-top:14px">Book folders</b><p class="soft" style="font-size:14px">PDF, EPUB and ZIP files are picked up only from these, so your other documents stay out of the way.</p>
   <div class="line"><span>Comics</span><span class="soft" style="font-weight:400">Always included</span></div>
   ${set.folders.map((f, i) => `<div class="line"><span style="overflow-wrap:anywhere">${esc(f.replace('/storage/emulated/0/', ''))}</span><button class="icon" style="width:48px;display:grid" data-act="dropfolder" data-i="${i}" aria-label="Remove ${esc(f)}">${ic('x')}</button></div>`).join('')}
-  <button data-act="folders">${ic('plus')}Add a folder</button><button data-act="rescan">${ic('again')}Scan again now</button><button data-act="storage">${ic('box')}Storage used</button></div>${typeof SYNC === 'object' ? SYNC.row() : ''}${typeof UPD === 'object' ? UPD.row() : ''}`, 'settings');
+  <button data-act="folders">${ic('plus')}Add a folder</button><button data-act="rescan">${ic('again')}Scan again now</button><button data-act="savewhere">${ic('get')}<span style="display:flex;flex-direction:column;align-items:flex-start;min-width:0">Save downloads in<small class="soft" style="font-weight:400;overflow-wrap:anywhere;text-align:left">${esc(where(Native.saveRoot ? Native.saveRoot() : ''))}</small></span></button><button data-act="storage">${ic('box')}Storage used</button><button data-act="debug">${ic('info')}Debug log</button></div>${typeof SYNC === 'object' ? SYNC.row() : ''}${typeof UPD === 'object' ? UPD.row() : ''}`, 'settings');
 }
 let at = null;
+/* ---- where downloads are saved ---- */
+let pickMode = 'library', afterSave = null;
+/** "/storage/emulated/0/Comics" -> "Phone storage \u203a Comics" */
+function where(p) {
+  p = String(p || ''); const vols = (() => { try { return JSON.parse(Native.volumes()); } catch (e) { return []; } })();
+  const v = vols.find(x => p === x || p.startsWith(x + '/'));
+  if (!v) return p;
+  const rest = p.slice(v.length).split('/').filter(Boolean);
+  return [vols.indexOf(v) ? 'SD card' : 'Phone storage', ...rest].join(' \u203a ');
+}
+function saveTo(path) {
+  const why = Native.setSaveRoot ? Native.setSaveRoot(path) : '';
+  if (why) { dbg('error', `Can\u2019t save downloads in ${path}: ${why}`); return toast(why); }
+  const def = Native.defaultComics ? Native.defaultComics() : '';
+  set.saveRoot = path === def ? '' : path; set.saveAsked = true;
+  // the library has to look there too
+  if (set.saveRoot && !set.everywhere && !set.folders.some(f => path === f || path.startsWith(f + '/'))) set.folders.push(path);
+  saveSet(); close(); pickMode = 'library'; dbg('library', 'Downloads now go to ' + path); toast('Downloads go to ' + where(path)); rescan();
+  const f = afterSave; afterSave = null; if (f) f();
+}
+/** Asked once, before the first download: here, or another folder? */
+function askSave(then) {
+  afterSave = then;
+  open(`<h2>Where should downloads go?</h2><p class="soft" style="margin:8px 0 12px">Each series gets its own folder inside this one. You can change it any time in Settings.</p>
+    <div class="dbg-facts" style="margin:0 0 16px"><div><span>Saving in</span><b>${esc(where(Native.saveRoot ? Native.saveRoot() : 'Comics'))}</b></div></div>
+    <button class="btn hot wide" data-act="savehere">Save here</button><button class="btn quiet wide" style="margin-top:6px" data-act="savewhere">Choose another folder</button>`, 'savewhere');
+}
 function folders(path) {
   const vols = JSON.parse(Native.volumes()); if (!path && vols.length === 1) path = vols[0]; at = path || null;
   const up = path && !(vols.length === 1 && path === vols[0]);
   const l = path ? JSON.parse(Native.listDirs(path)) : vols.map((v, i) => ({ name: i ? 'SD card' : 'Phone storage', path: v, books: 0 }));
-  open(`<h2>${path && !vols.includes(path) ? esc(path.split('/').pop()) : 'Choose a folder'}</h2><div style="margin:10px 0 14px;min-height:40vh;max-height:52vh;overflow:auto">${up ? `<button class="item" data-act="cd" data-p="${vols.includes(path) ? '' : esc(path.slice(0, path.lastIndexOf('/')))}">${ic('back')}<div><b>Up one folder</b></div></button>` : ''}${l.map(d => `<button class="item" style="min-height:56px;padding:6px 0" data-act="cd" data-p="${esc(d.path)}">${ic('folder')}<div><b>${esc(d.name)}</b>${d.books ? `<small>${d.books} book${d.books > 1 ? 's' : ''}</small>` : ''}</div>${ic('on')}</button>`).join('') || '<p class="soft">No folders inside this one.</p>'}</div>${path && !vols.includes(path) ? `<button class="btn hot wide" data-act="usefolder">Use this folder</button>` : '<p class="soft">Open a folder to choose it.</p>'}`, 'folders');
+  open(`<h2>${path && !vols.includes(path) ? esc(path.split('/').pop()) : pickMode === 'save' ? 'Save downloads in' : 'Choose a folder'}</h2>${pickMode === 'save' && path ? `<p class="soft" style="margin-top:4px">${esc(where(path))}</p>` : ''}<div style="margin:10px 0 14px;min-height:40vh;max-height:52vh;overflow:auto">${up ? `<button class="item" data-act="cd" data-p="${vols.includes(path) ? '' : esc(path.slice(0, path.lastIndexOf('/')))}">${ic('back')}<div><b>Up one folder</b></div></button>` : ''}${l.map(d => `<button class="item" style="min-height:56px;padding:6px 0" data-act="cd" data-p="${esc(d.path)}">${ic('folder')}<div><b>${esc(d.name)}</b>${d.books ? `<small>${d.books} book${d.books > 1 ? 's' : ''}</small>` : ''}</div>${ic('on')}</button>`).join('') || '<p class="soft">No folders inside this one.</p>'}</div>${path && (pickMode === 'save' || !vols.includes(path)) ? `<button class="btn hot wide" data-act="usefolder">${pickMode === 'save' ? 'Save downloads here' : 'Use this folder'}</button>` : '<p class="soft">Open a folder to choose it.</p>'}`, 'folders');
 }
-const rescan = () => { if (Native.hasAccess()) Native.scan(JSON.stringify(set.folders), set.everywhere); };
+const rescan = () => { if (Native.hasAccess()) Native.scan(JSON.stringify(set.folders), set.everywhere); else dbg('library', 'Can\u2019t scan: file access is off'); };
 
 /* ---- get comics ---- */
 const PICKS = [
@@ -444,7 +471,7 @@ reader.addEventListener('change', e => { if (e.target.type !== 'range') return; 
 
 /* ---- taps ---- */
 const act = {
-  tab: d => { stack = []; tab = d.t; render(); }, back: pop, settings, access: () => Native.askAccess(), folders: () => folders(), cd: d => folders(d.p), info: d => info(d.id), read: d => read(d.id, d.o), leave, series: d => push('series', d.k),
+  tab: d => { stack = []; tab = d.t; render(); }, back: pop, settings, access: () => Native.askAccess(), folders: () => { pickMode = 'library'; folders(); }, cd: d => folders(d.p), info: d => info(d.id), read: d => read(d.id, d.o), leave, series: d => push('series', d.k),
   filter: d => { filter = d.f; render(true); }, unread: () => { tab = 'library'; filter = 'new'; render(); }, group: () => { set.group = set.group === 'series' ? 'all' : 'series'; saveSet(); render(true); },
   rate: (d, el) => { const n = +d.n, v = st(d.id).stars === n ? 0 : n; mark(d.id, { stars: v }); const box = el.closest('.stars'); box.outerHTML = stars(d.id, v).replace('"stars"', '"stars pop"'); if (!R) render(true); },
   restart: d => { mark(d.id, { p: 0 }); read(d.id); }, done: d => { const s = st(d.id); mark(d.id, s.done ? { done: false, p: 0, at: 0 } : { done: true, at: s.at || Date.now() }); close(); render(true); },
@@ -458,15 +485,17 @@ const act = {
     open(`<h2>${esc(d.k)}</h2><p class="soft" style="margin:6px 0 10px">${l.length} books, ${l.filter(b => st(b.id).done).length} read</p><div class="menu">${all ? '' : `<button data-act="serall" data-k="${esc(d.k)}" data-v="1">${ic('ok')}Mark all as read</button>`}${l.some(b => st(b.id).done || st(b.id).at) ? `<button data-act="serall" data-k="${esc(d.k)}" data-v="0">${ic('again')}Mark all as unread</button>` : ''}${typeof ORDERS === 'object' ? `<button data-act="serorder" data-k="${esc(d.k)}">${ic('list')}Make a reading order from this series</button>` : ''}</div>`, 'series'); },
   serall: d => { const l = series[d.k] || [], v = d.v === '1'; for (const b of l) mark(b.id, v ? { done: true, at: st(b.id).at || Date.now() } : { done: false, p: 0, at: 0 }); flush(); close(); toast(v ? `Marked ${l.length} as read` : `Marked ${l.length} as unread`); render(true); },
   serorder: d => { const l = series[d.k] || []; close(); act.ordnew(); setTimeout(() => { const f = $('#ordform'); if (f) { f.n.value = d.k; f.dataset.keys = JSON.stringify(l.map(ORDERS.keyOf)); } }, 30); }, every: () => { set.everywhere = !set.everywhere; saveSet(); settings(); rescan(); },
-  dropfolder: d => { set.folders.splice(+d.i, 1); saveSet(); settings(); rescan(); }, usefolder: () => { if (!set.folders.includes(at)) set.folders.push(at); saveSet(); close(); toast('Folder added'); rescan(); }, rescan: () => { close(); toast('Scanning'); rescan(); },
+  dropfolder: d => { set.folders.splice(+d.i, 1); saveSet(); settings(); rescan(); }, usefolder: () => { if (pickMode === 'save') return saveTo(at); if (!set.folders.includes(at)) set.folders.push(at); saveSet(); close(); toast('Folder added'); rescan(); },
+  savewhere: () => { pickMode = 'save'; const r = Native.saveRoot ? Native.saveRoot() : ''; folders(r.slice(0, r.lastIndexOf('/')) || undefined); },
+  savehere: () => { set.saveAsked = true; saveSet(); close(); const f = afterSave; afterSave = null; if (f) f(); }, rescan: () => { close(); toast('Scanning'); rescan(); },
   mode: () => open(`<h2 style="margin-bottom:8px">Reading direction</h2><p class="soft">Remembered for ${esc(R.b.series)}.</p><div class="menu">${Object.entries(MODES).map(([k, t]) => `<button data-act="setmode" data-m="${k}" aria-pressed="${R.mode === k}"><span style="flex:1">${t}</span>${R.mode === k ? ic('ok') : ''}</button>`).join('')}</div>`),
   setmode: d => { R.mode = set.modes[R.b.series] = d.m; saveSet(); close(); frame(); show(); },
   site: d => Native.browse(d.u), pick: d => feed({ title: PICKS[d.i].t, pick: PICKS[d.i].id }), cat: d => feed({ title: catalogs[d.i].name, url: catalogs[d.i].url, cat: +d.i }),
   addcat: () => open(`<h2>Connect a library</h2><p class="soft" style="margin-top:8px">Paste the OPDS address from your server\u2019s settings.</p><form id="cat"><label class="field">Address<input name="url" type="url" inputmode="url" placeholder="http://192.168.1.20:25600/opds/v1.2/catalog" required></label><label class="field">Name<input name="name" placeholder="Home server"></label><label class="field">User name, if it has one<input name="user" autocomplete="off" autocapitalize="off"></label><label class="field">Password<input name="pass" type="password" autocomplete="off"></label><button class="btn hot wide" style="margin-top:20px">Connect</button></form>`),
   dropcat: () => { catalogs.splice(stack[0].a.cat, 1); Native.save('catalogs', JSON.stringify(catalogs)); stack = []; render(); toast('Library removed'); },
   retry: () => { const f = stack[stack.length - 1].a; f.err = null; render(); fill(f); }, more: () => fill(stack[stack.length - 1].a),
-  feeditem: d => { const f = stack[stack.length - 1].a, x = f.items[d.i]; if (x.go) return feed({ title: x.title, url: x.go }); const j = jobs[x.dl]; if (j && j.busy) return; if (have(x.file)) return toast('Already in your library'); getOne(x); render(true); },
-  feedall: () => { const f = stack[stack.length - 1].a; let n = 0; for (const x of f.items) if (x.dl && !have(x.file) && !(jobs[x.dl] && (jobs[x.dl].busy || jobs[x.dl].ok))) { getOne(x); n++; } toast(`Downloading ${n}`); render(true); }
+  feeditem: d => { const f = stack[stack.length - 1].a, x = f.items[d.i]; if (x.go) return feed({ title: x.title, url: x.go }); const j = jobs[x.dl]; if (j && j.busy) return; if (have(x.file)) return toast('Already in your library'); if (!set.saveAsked) return askSave(() => act.feeditem(d)); getOne(x); render(true); },
+  feedall: () => { if (!set.saveAsked) return askSave(() => act.feedall()); const f = stack[stack.length - 1].a; let n = 0; for (const x of f.items) if (x.dl && !have(x.file) && !(jobs[x.dl] && (jobs[x.dl].busy || jobs[x.dl].ok))) { getOne(x); n++; } toast(`Downloading ${n}`); render(true); }
 };
 /* bottom sheets close when you swipe them down, or swipe on the dimmed part around them */
 (() => {
@@ -507,10 +536,12 @@ window.LB = {
     if (n === 'http') { const c = calls[d.req]; delete calls[d.req]; if (c) d.ok ? c.ok(d.text) : c.no(d.text); }
     const j = jobs[d && d.req], here = () => { const c = stack[stack.length - 1]; if (!R && c && c.s === 'feed') render(true); };
     if (n === 'progress' && j) { j.done = d.done; j.total = d.total; here(); dlBg(); }
-    if (n === 'downloaded') { if (j) { j.busy = false; j.ok = true; j.at = Date.now(); dlRun.ok++; dlBg.at = 0; dlBg(); if (dlRun.n < 2) toast('Added to your library'); } if (!Object.values(jobs).some(x => x.busy) || dlRun.ok % 10 === 0) rescan(); here(); }
+    if (n === 'downloaded') { dbg('save', 'Downloaded ' + (d.file || '') + (j && j.folder ? ' into Comics/' + j.folder : '')); if (j) { j.busy = false; j.ok = true; j.at = Date.now(); dlRun.ok++; dlBg.at = 0; dlBg(); if (dlRun.n < 2) toast('Added to your library'); } if (!Object.values(jobs).some(x => x.busy) || dlRun.ok % 10 === 0) rescan(); here(); }
+    if (n === 'failed') dbg('error', `Download failed (${j && j.title || d.req}): ${d.why}`);
     if (n === 'failed' && j) { j.busy = false; j.why = d.why; j.at = Date.now(); dlRun.bad++; dlBg.at = 0; dlBg(); here(); }
   }
 };
 look();
+if (set.saveRoot && Native.setSaveRoot) { const why = Native.setSaveRoot(set.saveRoot); if (why) { dbg('error', `Saved download folder ${set.saveRoot} can\u2019t be used (${why}); using ${Native.saveRoot()}`); } }
 if (set.list.length && Native.hasAccess()) { shelve(set.list); scanned = true; } // show the shelf at once, then check for changes
 render(); rescan();

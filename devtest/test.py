@@ -11,7 +11,7 @@ async def main():
     pg.on('pageerror',lambda e:errs.append(str(e))); pg.on('console',lambda m:errs.append(m.text) if m.type=='error' and '404' not in m.text and 'sandboxed' not in m.text else None)
     shot=lambda n:pg.screenshot(path=S+n+'.png')
     J=pg.evaluate; w=pg.wait_for_timeout
-    await pg.goto('http://localhost:'+sys.argv[2]+'/'); await J("Native.save('state','{}');Native.save('settings','{}');Native.save('catalogs','[]')"); await pg.reload(); await w(2500)
+    await pg.goto('http://localhost:'+sys.argv[2]+'/'); await J("Native.save('state','{}');Native.save('settings','{\"saveAsked\":true}');Native.save('catalogs','[]')"); await pg.reload(); await w(2500)
     await shot('01-first')
     ok('finds all 22 books, ignores bank PDF',await J('books.length')==22,await J('books.length')); ok('no bank statement',not await J("books.some(b=>/Bank/.test(b.name))"))
     t=await J('books.map(b=>b.title)'); ok('clean titles','Red Static #1' in t and 'The Last Icehouse' in t,t)

@@ -7,6 +7,7 @@ Android comic and book reader. No ads, no account, no tracking.
 - Home shows the page you stopped on, next in series, unread and favorites. Ratings are 1 to 5 stars.
 - Get comics: Digital Comic Museum, Comic Book Plus, two Internet Archive picks, any OPDS server.
 - Comic Scraper (in Get comics): search Batcave, MangaDex and WeebCentral, or paste a series or chapter link, then download issues, trades (TPBs, each one file even when the site splits it into parts) or chapters into `Comics/<series>`. Choose a number range or every one; comics already in the folder are skipped. When Batcave shows a "verify you are human" check, its page comes to the front so you can tap it.
+- Updates itself: once a day (or from Settings → Updates) it checks this repo's latest GitHub release, and **Update now** downloads the APK and opens Android's installer. Only a newer Longbox from this repo's releases, signed with the same key, is accepted.
 - Android 7.0 or newer.
 
 ## Layout
@@ -15,6 +16,7 @@ Android comic and book reader. No ads, no account, no tracking.
 - `src/.../BrowseActivity.java`: the comic museum browser.
 - `src/.../Site.java`: Comic Scraper's hidden browser for the comic sites. Their pages reach the app only as text.
 - `src/.../Grab.java`: saves a comic's page images as one .cbz. No Android code.
+- `src/.../Updater.java` and `assets/update.js`: the built-in updater. A release needs a `vX.Y` tag and `Longbox.apk` attached, with a higher versionCode in AndroidManifest.xml.
 - `assets/scraper.js`: Comic Scraper's screens and site reading (ported from the Comic Scraper app's Python engine).
 - `assets/`: screens and reader (`app.js`, `app.css`). `unrar-worker.js` is built from node-unrar-js (MIT) by `devtest/rar-worker.js`.
 - `build.sh` makes the APK. Keep `longbox.keystore`: updates only install over the old app if signed with it.
@@ -25,6 +27,8 @@ Android comic and book reader. No ads, no account, no tracking.
     java -cp /tmp/lb/classes DevServer /tmp/lb/phone /tmp/lb/store assets 8124 &
     python3 devtest/test.py /tmp/lb 8124
     python3 devtest/scraper_test.py /tmp/lb 8124     # Comic Scraper against fake copies of the three sites (run after test.py)
+    python3 devtest/update_test.py /tmp/lb 8124      # the updater's screens
+    python3 devtest/fixes_test.py /tmp/lb 8124       # series with two titles; swiping a sheet closed
     javac -d /tmp/lb/classes src/com/longbox/reader/{Core,Book,Grab}.java devtest/GrabTest.java && java -cp /tmp/lb/classes GrabTest /tmp/lb/grab
 
 ## Later task: Google Drive progress sync

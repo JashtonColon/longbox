@@ -27,6 +27,7 @@ public class MainActivity extends Activity implements Core.Platform {
     final ExecutorService scans = Executors.newSingleThreadExecutor();
     final ExecutorService grabs = Executors.newFixedThreadPool(2);   // Comic Scraper: comics saving at once
     Site site;                                                       // Comic Scraper's browser for the comic sites
+    Updater upd;                                                     // the built-in updater
     private boolean hadAccess;
 
     @Override protected void onCreate(Bundle b) {
@@ -53,6 +54,7 @@ public class MainActivity extends Activity implements Core.Platform {
             }
         });
         site = new Site(this);
+        upd = new Updater(this);
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
         root.addView(site.web, new android.widget.FrameLayout.LayoutParams(-1, -1));     // hidden behind the app
         root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -126,6 +128,7 @@ public class MainActivity extends Activity implements Core.Platform {
         web.onResume();
         accessCheck();
         if (BrowseActivity.saved) { BrowseActivity.saved = false; emit("downloaded", "{}"); }
+        if (upd != null) upd.resumed();
     }
     @Override protected void onPause() {
         web.evaluateJavascript("window.LB&&LB.flush()", null);
@@ -452,6 +455,20 @@ public class MainActivity extends Activity implements Core.Platform {
                     if (!MainActivity.this.hasAccess()) throw new IOException("Allow file access first so comics can be saved.");
                     grabComic(req, json);
                 } catch (Exception e) { emit("sfail", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        // ---- updates ----
+        @JavascriptInterface public String appVersion() { return upd.version(); }
+        @JavascriptInterface public void checkUpdate(final String req) { work.execute(new Runnable() { public void run() { upd.check(req); } }); }
+        @JavascriptInterface public void installUpdate(final String url, final String version) {
+            runOnUiThread(new Runnable() { public void run() { upd.install(url, version); } });
+        }
+        @JavascriptInterface public void cancelUpdate() { runOnUiThread(new Runnable() { public void run() { upd.cancel(); } }); }
+        /** Opens Longbox's GitHub releases page in the phone's browser (nothing else). */
+        @JavascriptInterface public void openReleases(final String url) {
+            final String u = url != null && url.startsWith(Updater.PAGE) ? url : Updater.PAGE;
+            runOnUiThread(new Runnable() { public void run() {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); } catch (Exception e) { /* no browser */ }
             } });
         }
         @JavascriptInterface public void browse(final String url) {

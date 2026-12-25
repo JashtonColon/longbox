@@ -33,11 +33,12 @@ function clean(raw) {
 function shelve(list) {
   books = list.map(b => {
     const c = clean(b.name), folder = b.dir.split('/').pop();
-    return { ...b, title: c.title, no: c.no, series: GENERIC.test(folder) || set.folders.includes(b.dir) ? c.run : folder };
+    return { ...b, title: c.title, no: c.no, run: c.run, series: GENERIC.test(folder) || set.folders.includes(b.dir) ? c.run : folder };
   });
   byId = {}; series = {};
   for (const b of books) { byId[b.id] = b; (series[b.series] = series[b.series] || []).push(b); }
-  for (const k in series) series[k].sort((a, b) => (a.no ?? 1e9) - (b.no ?? 1e9) || natural(a.name, b.name));
+  // one folder can hold several titles (New Mutants and New X-Men): each title in order, then by number
+  for (const k in series) series[k].sort((a, b) => natural(a.run, b.run) || (a.no ?? 1e9) - (b.no ?? 1e9) || natural(a.name, b.name));
 }
 const going = () => books.filter(b => { const s = st(b.id); return s.at && !s.done; }).sort((a, b) => st(b.id).at - st(a.id).at);
 const nextIn = b => { const r = series[b.series] || []; return r[r.findIndex(x => x.id === b.id) + 1]; };
@@ -82,8 +83,10 @@ const screens = {
   },
   series(k) {
     const l = series[k]; if (!l) return title('Library') + '<p class="empty soft">These books are no longer on your phone.</p>';
-    const at = l.find(b => st(b.id).at && !st(b.id).done) || l.find(b => !st(b.id).done) || l[0];
-    return title(k, 1) + `<div class="bar2" style="margin-bottom:14px"><button class="btn hot" data-act="read" data-id="${at.id}">${st(at.id).at && !st(at.id).done ? 'Continue' : 'Read'} ${at.no != null ? '#' + at.no : ''}</button><span class="under">${mini(avg(l))}</span></div><div class="grid">${l.map(book).join('')}</div>`;
+    const at = l.find(b => st(b.id).at && !st(b.id).done) || l.find(b => !st(b.id).done) || l[0], runs = new Set(l.map(b => b.run)).size;
+    return title(k, 1) + `<div class="bar2" style="margin-bottom:14px"><button class="btn hot" data-act="read" data-id="${at.id}">${st(at.id).at && !st(at.id).done ? 'Continue' : 'Read'} ${runs > 1 ? esc(at.title) : at.no != null ? '#' + at.no : ''}</button><span class="under">${mini(avg(l))}</span></div>${runs > 1
+      ? l.map((b, i) => (i === 0 || b.run !== l[i - 1].run ? `${i ? '</div>' : ''}<h2 class="title-run">${esc(b.run)}</h2><div class="grid">` : '') + book(b)).join('') + '</div>'
+      : `<div class="grid">${l.map(book).join('')}</div>`}`;
   },
   get() {
     return title('Get comics') + `<p class="soft" style="padding:0 var(--pad) 14px">Everything you download goes to the Comics folder on your phone and shows up in your library.</p>
@@ -149,7 +152,7 @@ function settings() {
   <div class="menu"><b style="display:block;padding-top:14px">Book folders</b><p class="soft" style="font-size:14px">PDF, EPUB and ZIP files are picked up only from these, so your other documents stay out of the way.</p>
   <div class="line"><span>Comics</span><span class="soft" style="font-weight:400">Always included</span></div>
   ${set.folders.map((f, i) => `<div class="line"><span style="overflow-wrap:anywhere">${esc(f.replace('/storage/emulated/0/', ''))}</span><button class="icon" style="width:48px;display:grid" data-act="dropfolder" data-i="${i}" aria-label="Remove ${esc(f)}">${ic('x')}</button></div>`).join('')}
-  <button data-act="folders">${ic('plus')}Add a folder</button><button data-act="rescan">${ic('again')}Scan again now</button></div>`, 'settings');
+  <button data-act="folders">${ic('plus')}Add a folder</button><button data-act="rescan">${ic('again')}Scan again now</button></div>${typeof UPD === 'object' ? UPD.row() : ''}`, 'settings');
 }
 let at = null;
 function folders(path) {
@@ -369,6 +372,31 @@ const act = {
   retry: () => { const f = stack[stack.length - 1].a; f.err = null; render(); fill(f); }, more: () => fill(stack[stack.length - 1].a),
   feeditem: d => { const f = stack[stack.length - 1].a, x = f.items[d.i]; if (x.go) return feed({ title: x.title, url: x.go }); const j = jobs[x.dl]; if (j && j.busy) return; if (have(x.file)) return toast('Already in your library'); jobs[x.dl] = { busy: true, done: 0, total: 0 }; Native.download(x.dl, x.dl, x.file); render(true); }
 };
+/* bottom sheets close when you swipe them down, or swipe on the dimmed part around them */
+(() => {
+  let y0 = null, dy = 0, t0 = 0, card = null, back = false;
+  sheet.addEventListener('touchstart', e => {
+    y0 = null; if (!sheet.classList.contains('open') || e.touches.length > 1) return;
+    card = sheet.querySelector('.card'); back = !card || !card.contains(e.target);
+    if (!back && card.scrollTop > 0) return;                  // let the card scroll back up first
+    y0 = e.touches[0].clientY; dy = 0; t0 = Date.now();
+  }, { passive: true });
+  sheet.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (back) { if (e.cancelable) e.preventDefault(); if (Math.abs(dy) > 12) { y0 = null; close(); } return; }
+    if (dy < 0 && card.style.transform === '') { y0 = null; return; }   // scrolling the card's content
+    if (e.cancelable) e.preventDefault();
+    card.style.transition = 'none'; card.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (y0 == null || back) { y0 = null; return; }
+    y0 = null; card.style.transition = '';
+    if (dy > 110 || (dy > 40 && Date.now() - t0 < 300)) { card.style.transform = 'translateY(100%)'; close(); }
+    else card.style.transform = '';
+  };
+  sheet.addEventListener('touchend', end); sheet.addEventListener('touchcancel', end);
+})();
 document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (el) return act[el.dataset.act](el.dataset, el); if (e.target === sheet) close(); });
 document.addEventListener('submit', e => { e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)); let u; try { u = new URL(v.url.trim()); } catch { return toast('That address doesn\u2019t look right.'); } catalogs.push({ url: u.href, name: v.name.trim() || u.hostname, user: v.user.trim(), pass: v.pass }); Native.save('catalogs', JSON.stringify(catalogs)); close(); render(); act.cat({ i: catalogs.length - 1 }); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; $('#found').innerHTML = found(); } });

@@ -100,6 +100,7 @@ const screens = {
   get() {
     return title('Get comics') + `<p class="soft" style="padding:0 var(--pad) 14px">Everything you download goes to the Comics folder on your phone and shows up in your library.</p>
     <section style="margin-top:6px"><header><h2>Comic Scraper</h2></header>
+      ${typeof DL === 'object' && DL.rows().length ? row('get', 'Downloads', (k => [k.left ? `${k.left} left` : 'Nothing downloading', k.saved ? `${k.saved} saved` : '', k.failed ? `${k.failed} didn\u2019t download` : ''].filter(Boolean).join(' \u00b7 '))(DL.counts()), 'data-act="downloads"') : ''}
       ${row('find', 'Find a comic or manga', 'Search Batcave, MangaDex and WeebCentral, then get single issues, trades or chapters.', 'data-act="scr"')}
       ${row('again', 'Series you follow', 'New issues and chapters download by themselves.', 'data-act="following"')}
       ${row('list', 'Comic Geeks reading list', 'Paste a League of Comic Geeks list and get every issue in reading order.', 'data-act="rl"')}</section>
@@ -146,6 +147,7 @@ function render(keep) {
   view.innerHTML = cur ? screens[cur.s](cur.a) : screens[tab]();
   view.scrollTop = keep ? y : cur && cur.y || 0;
   nav.innerHTML = [['home', 'home', 'Home'], ['library', 'lib', 'Library'], ['get', 'get', 'Get comics']].map(([t, i, n]) => `<button data-act="tab" data-t="${t}" class="${tab === t ? 'on' : ''}" ${tab === t ? 'aria-current="page"' : ''}><i>${ic(i)}</i>${n}</button>`).join('');
+  if (typeof DL === 'object') DL.paint();
 }
 function push(s, a) { if (stack.length) stack[stack.length - 1].y = view.scrollTop; else push.y = view.scrollTop; stack.push({ s, a }); render(); }
 function pop() { stack.pop(); render(); if (!stack.length) view.scrollTop = push.y || 0; }
@@ -230,12 +232,13 @@ const feed = f => { push('feed', f); fill(f); };
 /* plain downloads keep going with the screen off too, with the same notification */
 let dlRun = { n: 0, ok: 0, bad: 0 };
 function dlBg() {
+  if (typeof DL === 'object') DL.paint();
   if (!Native.bgShow) return;
   const busy = Object.values(jobs).filter(j => j.busy).length;
   if (busy) { const now = Date.now(); if (now - (dlBg.at || 0) < 1000) return; dlBg.at = now; Native.bgShow(`Downloading \u00b7 ${busy} left`, `${dlRun.ok} of ${dlRun.n} done`, dlRun.ok + dlRun.bad, dlRun.n); return; }
   if (dlRun.n && !(typeof SCR === 'object' && SCR.running)) { Native.bgStop(); const msg = `${dlRun.ok} downloaded${dlRun.bad ? `, ${dlRun.bad} failed` : ''}`; if (document.visibilityState === 'hidden' && Native.tell) Native.tell('Downloads finished', msg); dlRun = { n: 0, ok: 0, bad: 0 }; }
 }
-function getOne(x) { if (!Object.values(jobs).some(j => j.busy)) dlRun = { n: 0, ok: 0, bad: 0 }; dlRun.n++; dlBg.at = 0; jobs[x.dl] = { busy: true, done: 0, total: 0 }; setTimeout(dlBg); if (x.folder && Native.downloadTo) Native.downloadTo(x.dl, x.dl, x.folder, x.file); else Native.download(x.dl, x.dl, x.file); }
+function getOne(x) { if (!Object.values(jobs).some(j => j.busy)) dlRun = { n: 0, ok: 0, bad: 0 }; dlRun.n++; dlBg.at = 0; jobs[x.dl] = { busy: true, done: 0, total: 0, title: x.title, folder: x.folder || '' }; setTimeout(dlBg); if (x.folder && Native.downloadTo) Native.downloadTo(x.dl, x.dl, x.folder, x.file); else Native.download(x.dl, x.dl, x.file); }
 
 /* ---- RAR files: opened here, stored by the phone as a plain zip so next time is instant ---- */
 let wasm, src;
@@ -287,6 +290,7 @@ async function read(id, order) {
   const b = byId[id]; if (!b) return; close();
   const s = st(id); if (s.done) mark(id, { done: false, p: 0 });
   const me = R = { b, i: s.p || 0, n: 0, mode: set.modes[b.series] || 'ltr', z: 1, x: 0, y: 0, bare: true, order: order || null };
+  if (typeof DL === 'object') DL.paint();
   if (!set.modes[b.series]) meta(id).then(m => { if (m && /righttoleft/i.test(m.Manga || '') && R === me && me.mode === 'ltr' && !me.n) me.mode = 'rtl'; });
   reader.hidden = false; reader.className = 'bare'; reader.innerHTML = '<div id="stage"></div>'; look();
   try {
@@ -503,8 +507,8 @@ window.LB = {
     if (n === 'http') { const c = calls[d.req]; delete calls[d.req]; if (c) d.ok ? c.ok(d.text) : c.no(d.text); }
     const j = jobs[d && d.req], here = () => { const c = stack[stack.length - 1]; if (!R && c && c.s === 'feed') render(true); };
     if (n === 'progress' && j) { j.done = d.done; j.total = d.total; here(); dlBg(); }
-    if (n === 'downloaded') { if (j) { j.busy = false; j.ok = true; dlRun.ok++; dlBg.at = 0; dlBg(); if (dlRun.n < 2) toast('Added to your library'); } if (!Object.values(jobs).some(x => x.busy) || dlRun.ok % 10 === 0) rescan(); here(); }
-    if (n === 'failed' && j) { j.busy = false; j.why = d.why; dlRun.bad++; dlBg.at = 0; dlBg(); here(); }
+    if (n === 'downloaded') { if (j) { j.busy = false; j.ok = true; j.at = Date.now(); dlRun.ok++; dlBg.at = 0; dlBg(); if (dlRun.n < 2) toast('Added to your library'); } if (!Object.values(jobs).some(x => x.busy) || dlRun.ok % 10 === 0) rescan(); here(); }
+    if (n === 'failed' && j) { j.busy = false; j.why = d.why; j.at = Date.now(); dlRun.bad++; dlBg.at = 0; dlBg(); here(); }
   }
 };
 look();

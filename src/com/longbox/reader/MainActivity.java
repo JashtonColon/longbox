@@ -145,6 +145,12 @@ public class MainActivity extends Activity implements Core.Platform {
         web.evaluateJavascript("window.LB&&LB.flush()", null);
         super.onPause();
     }
+    /** Tapping the downloads notification brings Longbox back on its Downloads screen. */
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i != null && "downloads".equals(i.getStringExtra("open"))) emit("open", "\"downloads\"");
+    }
+
     @Override protected void onDestroy() { live = null; Bg.stop(this); sync.cancel = true; work.shutdown(); scans.shutdown(); grabs.shutdownNow(); WebView w = web; web = null; w.destroy(); site.web.destroy(); super.onDestroy(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); emit("night", String.valueOf(night())); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }

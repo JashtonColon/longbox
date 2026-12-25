@@ -161,3 +161,11 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:12px;height:32px;m
 .steps{margin:6px 0 14px;padding-left:22px;font-size:15px;line-height:1.5}.steps li{margin:4px 0}
 .drv-code{font:700 34px/1 Figtree,system-ui,sans-serif;letter-spacing:.12em;text-align:center;padding:18px;border-radius:18px;background:var(--paper);margin-bottom:16px;user-select:all;-webkit-user-select:all}
 .bar2.tools{flex-wrap:wrap;justify-content:flex-start;gap:0 18px}.bar2.tools .pick{white-space:nowrap;flex:none}.bar2.tools .pick svg{width:20px;height:20px;margin-right:6px}
+#dlbar{position:fixed;left:12px;right:12px;bottom:calc(var(--navh) + 10px);z-index:6;display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 16px;border-radius:18px;background:var(--ink);color:var(--paper);text-align:left;overflow:hidden;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+#dlbar[hidden]{display:none}#dlbar svg{flex:none;width:24px;height:24px}#dlbar span{display:flex;flex-direction:column;min-width:0}#dlbar b{font-size:15px}#dlbar small{font-size:13px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dlbar i{position:absolute;left:0;bottom:0;height:4px;background:var(--blue);transition:width .3s}
+.dl-h{padding:16px var(--pad) 6px;font-size:17px}.bad-text{color:var(--red,#c62828)!important}
+body:has(#dlbar:not([hidden])) #view{padding-bottom:calc(var(--navh) + 104px)}
+@media(min-width:700px){#dlbar{left:104px;right:auto;width:420px;bottom:16px}}
+body:has(#dlbar:not([hidden])) #toast{bottom:calc(var(--navh) + 82px)}
+@media(min-width:700px){body:has(#dlbar:not([hidden])) #toast{bottom:90px}}

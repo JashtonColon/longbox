@@ -10,7 +10,8 @@
 
 const SCR = {
   q: '', sites: Object.assign({ Batcave: true, MangaDex: true, WeebCentral: true }, set.scrSites || {}),
-  results: null, searching: false, problems: [], queue: [], running: false, stop: false, note: '', cur: null
+  results: null, searching: false, problems: [], queue: [], running: false, stop: false, note: '', cur: null,
+  log: []           // finished this session (saved or failed), newest last, for the Downloads screen
 };
 const SITES = ['Batcave', 'MangaDex', 'WeebCentral'];
 /* the page's own timers slow to a crawl with the screen off, so waits also ask the phone (Native.later) */
@@ -532,12 +533,14 @@ async function work() {
         x.st = 'saving'; x.done = 0; x.total = got.pages.length; note(''); here();
         const p = save(S, x, got).then(() => saving.delete(p)); saving.add(p);   // the next one's pages are found meanwhile
         while (saving.size >= 2) await Promise.race(saving);
-      } catch (e) { x.st = 'failed'; x.why = errText(e); BGN.failed++; here(); }
+      } catch (e) { x.st = 'failed'; x.why = errText(e); j.at = Date.now(); BGN.failed++; here(); }
       bgTick();
     }
     await Promise.all(saving);
   } finally {
     for (const q of SCR.queue) if (q.x.st === 'wait') q.x.st = '';
+    for (const q of SCR.queue) if (['done', 'failed'].includes(q.x.st) && !SCR.log.includes(q)) { q.at = q.at || Date.now(); SCR.log.push(q); }
+    if (SCR.log.length > 300) SCR.log.splice(0, SCR.log.length - 300);
     SCR.queue = SCR.queue.filter(q => ['pages', 'saving'].includes(q.x.st));
     SCR.running = false; SCR.cur = null; note(''); Native.keepAwake(false); showSite(false); rescan(); here();
     if (Native.bgStop) Native.bgStop();
@@ -549,11 +552,60 @@ async function work() {
   }
 }
 
+/* ---- the Downloads screen, and the bar above the tabs that leads to it ---- */
+const DL = {
+  /* everything Comic Scraper and the catalogs are getting or got this session */
+  rows() {
+    const sc = [...SCR.queue, ...SCR.log.filter(q => !SCR.queue.includes(q))].map(q => ({ title: `${q.S.title} ${q.x.label}`, where: q.S.dir, st: q.x.st, why: q.x.why, done: q.x.done, total: q.x.total, at: q.at || 0, q }));
+    const plain = Object.entries(typeof jobs === 'object' ? jobs : {}).filter(([, j]) => j.title).map(([u, j]) => ({ title: j.title, where: j.folder || '', st: j.busy ? 'saving' : j.ok ? 'done' : j.why ? 'failed' : 'wait', why: j.why, done: j.done, total: j.total, at: j.at || 0, url: u }));
+    return [...sc, ...plain];
+  },
+  counts() { const r = DL.rows(), n = s => r.filter(x => s.includes(x.st)).length; return { left: n(['wait', 'pages', 'saving']), saved: n(['done']), failed: n(['failed']), all: r.length }; },
+  busy() { return DL.counts().left > 0; },
+  /* the progress bar above the tabs, on every screen but the reader and Downloads itself */
+  paint() {
+    let p = $('#dlbar');
+    const c = stack[stack.length - 1], show = !R && DL.busy() && !(c && c.s === 'downloads');
+    if (!show) { if (p) p.hidden = true; return; }
+    if (!p) { p = document.createElement('button'); p.id = 'dlbar'; p.dataset.act = 'downloads'; document.body.append(p); }
+    const r = DL.rows(), cur = r.find(x => x.st === 'saving') || r.find(x => x.st === 'pages'), k = DL.counts();
+    const pct = cur && cur.st === 'saving' && cur.total ? Math.round(100 * cur.done / cur.total) : 0;
+    p.hidden = false;
+    p.innerHTML = `${ic('get')}<span><b>Downloading \u00b7 ${k.left} left</b><small>${cur ? esc(cur.title) + (pct ? ` \u00b7 ${pct}%` : cur.st === 'pages' ? ' \u00b7 finding the pages' : '') : 'Starting'}</small></span><i style="width:${k.all ? Math.round(100 * (k.saved + k.failed) / k.all) : 0}%"></i>`;
+    p.setAttribute('aria-label', `Downloading, ${k.left} left. Open downloads`);
+  }
+};
+screens.downloads = () => {
+  const r = DL.rows(), k = DL.counts(), now = r.filter(x => ['pages', 'saving'].includes(x.st)), wait = r.filter(x => x.st === 'wait'), fin = r.filter(x => ['done', 'failed'].includes(x.st)).sort((a, b) => b.at - a.at);
+  const line = x => {
+    const pct = x.st === 'saving' && x.total ? Math.round(100 * x.done / x.total) : 0;
+    const sub = x.st === 'failed' ? x.why || STATE.failed : x.st === 'saving' ? (x.total ? `Saving \u00b7 ${pct}%` : 'Saving') : (STATE[x.st] || '') + (x.where ? ` \u00b7 ${x.where}` : '');
+    const retry = x.st === 'failed' && x.q ? `data-act="dlretry" data-i="${SCR.log.indexOf(x.q) >= 0 ? 'l' + SCR.log.indexOf(x.q) : 'q' + SCR.queue.indexOf(x.q)}"` : '';
+    return `<div class="src"><button class="item" ${retry || 'disabled'}><div><b>${esc(x.title)}</b><small${x.st === 'failed' ? ' class="bad-text"' : ''}>${esc(sub)}${retry ? ' \u00b7 Tap to try again' : ''}</small>${x.st === 'saving' ? `<div class="meter"><b style="width:${pct}%"></b></div>` : ''}</div><span class="state">${x.st === 'done' ? ic('ok') : x.st === 'failed' ? ic('x') : ''}</span></button></div>`;
+  };
+  return title('Downloads', 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${k.left ? `${k.left} left` : 'Nothing downloading'}${k.saved ? ` \u00b7 ${k.saved} saved` : ''}${k.failed ? ` \u00b7 ${k.failed} didn\u2019t download` : ''}${k.left ? '. They keep going with the screen off.' : ''}</p>
+    <div class="btns" style="padding:0 var(--pad) 10px">${SCR.running ? `<button class="btn" data-act="scrstop">${SCR.stop ? 'Stopping\u2026' : 'Stop'}</button>` : ''}${fin.length ? `<button class="btn quiet" data-act="dlclear">Clear finished</button>` : ''}${k.failed ? `<button class="btn quiet" data-act="dlretryall">Try the failed ones again</button>` : ''}</div>
+    ${/finding the pages$/.test(SCR.note) ? '' : busyLine()}
+    ${now.length ? `<h3 class="dl-h">Now</h3>${now.map(line).join('')}` : ''}
+    ${wait.length ? `<h3 class="dl-h">Waiting \u00b7 ${wait.length}</h3>${wait.slice(0, 40).map(line).join('')}${wait.length > 40 ? `<p class="soft" style="padding:8px var(--pad)">and ${wait.length - 40} more</p>` : ''}` : ''}
+    ${fin.length ? `<h3 class="dl-h">Finished</h3>${fin.slice(0, 120).map(line).join('')}` : ''}
+    ${!r.length ? '<p class="empty soft">Nothing downloaded yet. Find comics in Get comics.</p>' : ''}`;
+};
+function retry(q) { if (!q || q.x.st !== 'failed') return; SCR.log = SCR.log.filter(x => x !== q); q.x.st = 'wait'; q.x.why = ''; q.x.done = q.x.total = 0; q.at = 0; if (!SCR.queue.includes(q)) SCR.queue.push(q); }
+Object.assign(act, {
+  downloads: () => { if (R) leave(); const c = stack[stack.length - 1]; if (!c || c.s !== 'downloads') push('downloads', {}); },
+  dlclear: () => { SCR.log = []; for (const q of SCR.queue) if (['done', 'failed'].includes(q.x.st)) q.cleared = true; SCR.queue = SCR.queue.filter(q => !q.cleared);
+    if (typeof jobs === 'object') for (const [u, j] of Object.entries(jobs)) if (!j.busy) delete jobs[u]; render(true); },
+  dlretry: d => { const i = +d.i.slice(1), q = d.i[0] === 'l' ? SCR.log[i] : SCR.queue[i]; retry(q); render(true); work(); },
+  dlretryall: () => { for (const q of [...SCR.log, ...SCR.queue]) retry(q); render(true); work(); }
+});
+
 /* ---- screens ---- */
 let painted = 0;
 function here() {
   const c = stack[stack.length - 1];
-  if (R || !c || !['scr', 'scrseries', 'following', 'rl', 'rlplan'].includes(c.s)) return;
+  DL.paint();
+  if (R || !c || !['scr', 'scrseries', 'following', 'rl', 'rlplan', 'downloads'].includes(c.s)) return;
   const now = Date.now(); if (now - painted < 200) { clearTimeout(here.t); here.t = setTimeout(here, 220); return; }
   painted = now;
   const f = document.activeElement, keep = f && f.name && f.closest && f.closest('form') ? { n: f.name, v: f.value, s: f.selectionStart } : null;
@@ -592,7 +644,7 @@ Object.assign(screens, {
 });
 function queueLine() {
   const busy = SCR.queue.filter(q => ['wait', 'pages', 'saving'].includes(q.x.st)).length;
-  return SCR.running || busy ? `<div class="bar2 scr-q"><span class="soft">${busy} left to download</span><button class="btn quiet" type="button" data-act="scrstop">Stop</button></div>` : '';
+  return SCR.running || busy ? `<div class="bar2 scr-q"><button class="pick" type="button" data-act="downloads">${busy} left to download \u00b7 See all</button><button class="btn quiet" type="button" data-act="scrstop">Stop</button></div>` : '';
 }
 function readForm(S) {
   const f = $('#scrd'); if (!f) return;
@@ -622,11 +674,13 @@ const lbOn = LB.on;
 LB.on = (n, d) => {
   if (n === 'site' || n === 'stext') { const w = SW[d.req]; if (w) w.ok(n === 'site' ? d.r : d); return; }
   if (n === 'later') { const f = LATER[d]; if (f) f(); return; }
+  if (n === 'open' && d === 'downloads') { act.downloads(); return; }
   if (n === 'bgstop') { if (SCR.running) { SCR.stop = true; note('Stopping after the comics already saving'); } return; }
   if (n === 'sprogress' || n === 'sdone' || n === 'sfail') {
     const g = SG[d.req]; if (!g) return;
     if (n === 'sprogress') { g.x.done = d.done; g.x.total = d.total; here(); bgTick(); return; }
     delete SG[d.req];
+    for (const q of SCR.queue) if (q.x === g.x) q.at = Date.now();
     if (n === 'sdone') { g.x.st = 'done'; BGN.saved++; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing'; }
     else { g.x.st = 'failed'; g.x.why = d.why; BGN.failed++; }
     g.ok(); here(); bgTick(); return;

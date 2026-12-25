@@ -42,7 +42,7 @@ public class GrabTest {
     int count; try (ZipFile z = new ZipFile(m)) { count = z.size(); }
     ok("a busy page is retried, a web page or missing page is left out", count == 3 && missing[0] == 2);
     boolean threw = false;
-    try { Grab.run("Bad", "Bad #001", new String[] { base + "/html.png", base + "/missing.png" }, new String[2], comics, f, (d, t) -> {}, missing); } catch (IOException e) { threw = e.getMessage().contains("None of the 2 pages"); }
+    try { Grab.run("Bad", "Bad #001", new String[] { base + "/html.png", base + "/missing.png" }, new String[2], comics, f, (d, t) -> {}, missing); } catch (IOException e) { threw = e.getMessage().contains("None of the 2 pages") && e.getMessage().contains("page ") && (e.getMessage().contains("isn't a picture") || e.getMessage().contains("HTTP") || e.getMessage().contains("error")); System.out.println("  message: " + e.getMessage()); }
     ok("no pages at all fails with a clear message", threw && !new File(comics, "Bad/Bad #001.cbz").exists());
     String list = Grab.list(comics, "Teen Titans (2003)");
     ok("lists what's in a series folder", list.equals("[\"Teen Titans (2003) - 2017 Edition TPB 01.cbz\"]"));

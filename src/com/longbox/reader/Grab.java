@@ -19,6 +19,16 @@ public class Grab {
     static final int WORKERS = 6, TRIES = 3;
 
     /** "jpg", "png", "webp", "gif", "avif" from the file's first bytes, or null if it isn't an image. */
+    /** What a download that isn't a picture starts with: readable text, or bytes. */
+    public static String describe(byte[] b) {
+        if (b == null || b.length == 0) return "empty";
+        int n = Math.min(b.length, 80); StringBuilder s = new StringBuilder(); boolean text = true;
+        for (int i = 0; i < n; i++) { int c = b[i] & 0xff; if (c < 9 || (c > 13 && c < 32) || c > 126) { text = false; break; } }
+        if (text) { for (int i = 0; i < n; i++) s.append((char) (b[i] & 0xff)); return b.length + " bytes, \"" + s.toString().replaceAll("\\s+", " ").trim() + "\""; }
+        for (int i = 0; i < Math.min(b.length, 16); i++) s.append(String.format("%02x ", b[i] & 0xff));
+        return b.length + " bytes starting " + s.toString().trim();
+    }
+
     public static String sniff(byte[] d) {
         if (d == null || d.length < 12) return null;
         if ((d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8 && (d[2] & 0xFF) == 0xFF) return "jpg";
@@ -51,6 +61,7 @@ public class Grab {
         if (n == 0) throw new IOException("No pages found.");
         final byte[][] got = new byte[n][];
         final AtomicInteger done = new AtomicInteger();
+        final String[] why = new String[1];                    // the first problem, for the debug log
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(WORKERS, n));
         try {
             List<Future<?>> all = new ArrayList<Future<?>>();
@@ -58,8 +69,8 @@ public class Grab {
                 final int k = i;
                 all.add(pool.submit(new Runnable() { public void run() {
                     for (int t = 0; t < TRIES && got[k] == null; t++) {
-                        try { byte[] b = f.get(urls[k], refs[k]); if (sniff(b) != null) got[k] = b; }
-                        catch (IOException e) { /* try again */ }
+                        try { byte[] b = f.get(urls[k], refs[k]); if (sniff(b) != null) got[k] = b; else if (why[0] == null) why[0] = "page " + (k + 1) + " isn't a picture: " + describe(b); }
+                        catch (IOException e) { if (why[0] == null) why[0] = "page " + (k + 1) + ": " + e.getMessage(); }
                         if (got[k] == null) try { Thread.sleep(600L * (t + 1)); } catch (InterruptedException e) { return; }
                     }
                     p.at(done.incrementAndGet(), n);
@@ -69,7 +80,7 @@ public class Grab {
         } finally { pool.shutdownNow(); }
         int have = 0;
         for (byte[] b : got) if (b != null) have++;
-        if (have == 0) throw new IOException("None of the " + n + " pages would download.");
+        if (have == 0) throw new IOException("None of the " + n + " pages would download" + (why[0] != null ? " (" + why[0] + ")" : "") + ".");
         if (missing != null) missing[0] = n - have;
         File part = new File(dir, "." + out.getName() + ".part");
         int width = Math.max(3, String.valueOf(have).length());

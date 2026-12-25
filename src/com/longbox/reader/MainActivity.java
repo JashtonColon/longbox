@@ -349,6 +349,53 @@ public class MainActivity extends Activity implements Core.Platform {
         throw new IOException("Too many redirects.");
     }
 
+    static volatile int imageWay = 0;
+    /** One page picture. way 0: the site browser's cookies for the picture's host, the reader page's site and
+        its parent domain (img.batcave.biz gets batcave.biz's too), Referer the reader page; 1: the same with the
+        site's home page as Referer; 2: no cookies or Referer. */
+    byte[] image(String url, String referer, int way, boolean asBrowser) throws IOException {
+        URL u0 = new URL(url);
+        String ref = way == 2 ? null : way == 1 && referer != null && referer.length() > 0 ? new URL(new URL(referer), "/").toString() : referer;
+        for (int hop = 0; hop < 6; hop++) {
+            URL u = new URL(url);
+            if (!u.getProtocol().equals("http") && !u.getProtocol().equals("https")) throw new IOException("not a web address: " + url.substring(0, Math.min(40, url.length())));
+            HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000); c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", asBrowser ? site.agent : APP_AGENT);
+            c.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            if (ref != null && ref.length() > 0) c.setRequestProperty("Referer", ref);
+            if (asBrowser && way != 2) { String k = allCookies(url, referer); if (k.length() > 0) c.setRequestProperty("Cookie", k); }
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) { url = new URL(u, c.getHeaderField("Location")).toString(); c.disconnect(); continue; }
+            if (code >= 400) {
+                String type = c.getContentType(), body = "";
+                try { InputStream e = c.getErrorStream(); if (e != null) body = Grab.describe(capped(e, 4096)); } catch (Exception x) { /* nothing */ }
+                c.disconnect();
+                throw new IOException("HTTP " + code + (type != null ? " " + type : "") + (body.length() > 0 ? ", " + body : "") + " from " + u.getHost());
+            }
+            return capped(c.getInputStream(), 40 << 20);
+        }
+        throw new IOException("too many redirects from " + u0.getHost());
+    }
+    /** Cookies for a URL, its parent domain, and the page that showed it, once each. */
+    String allCookies(String url, String referer) {
+        java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<String, String>();
+        java.util.List<String> from = new java.util.ArrayList<String>();
+        from.add(url);
+        try { String h = new URL(url).getHost(); int d = h.indexOf('.'); if (d > 0 && h.indexOf('.', d + 1) > 0) from.add("https://" + h.substring(d + 1) + "/"); } catch (Exception e) { /* odd url */ }
+        if (referer != null && referer.length() > 0) from.add(referer);
+        for (String s : from) {
+            String k = site.cookies(s);
+            if (k == null) continue;
+            for (String part : k.split(";")) { int e = part.indexOf('='); if (e > 0) { String n = part.substring(0, e).trim(); if (!all.containsKey(n)) all.put(n, part.substring(e + 1).trim()); } }
+        }
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : all.entrySet()) { if (b.length() > 0) b.append("; "); b.append(e.getKey()).append('=').append(e.getValue()); }
+        return b.toString();
+    }
+
     /** Downloads one comic's pages into a .cbz (see Grab). job: {dir, name, pages, refs, browser}. */
     void grabComic(final String req, String json) throws Exception {
         JSONObject j = new JSONObject(json);
@@ -361,9 +408,16 @@ public class MainActivity extends Activity implements Core.Platform {
         String info = j.optString("info", null);
         File f = Grab.run(j.optString("dir"), j.getString("name"), urls, refs, comicsDir(), new Grab.Fetcher() {
             public byte[] get(String url, String referer) throws IOException {
-                HttpURLConnection c = open(url, browser, referer, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
-                if (c.getResponseCode() >= 400) { c.disconnect(); throw new IOException("error " + c.getResponseCode()); }
-                return capped(c.getInputStream(), 40 << 20);
+                if (!browser) return image(url, referer, 0, false);
+                // the way that worked last first, then the others: all the site's cookies with the reader as Referer
+                // (as the Comic Scraper app does), the site's home page as Referer, then a plain request
+                IOException last = null; int first = imageWay;
+                for (int v = 0; v < 3; v++) {
+                    int w = (first + v) % 3;
+                    try { byte[] b = image(url, referer, w, true); if (Grab.sniff(b) != null) { imageWay = w; return b; } last = new IOException("not a picture: " + Grab.describe(b)); }
+                    catch (IOException e) { last = e; }
+                }
+                throw last;
             }
         }, new Grab.Progress() {
             public void at(int done, int total) {

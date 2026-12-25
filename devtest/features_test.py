@@ -216,6 +216,12 @@ async def main():
         ok('the notification opens Downloads', await J("stack.at(-1) && stack.at(-1).s") == 'downloads')
         await J("act.tab({t:'home'})"); await w(200)
 
+        # the reader's code lists the site's icon too: it mustn't spoil the page-link shortcut
+        src_fn = await J("BC.sourceUrls.toString()")
+        await site.evaluate("""() => { document.body.innerHTML = '<link rel=icon href="https://batcave.biz/android-chrome-192x192.png"><script>var p=["https:\\/\\/img.batcave.biz\\/img\\/18\\/1\\/2\\/1-a.jpg?s=x","https:\\/\\/img.batcave.biz\\/img\\/18\\/1\\/2\\/2-b.jpg?s=y"]</script><img src="https://batcave.biz/templates/x/logo.png">'; }""")
+        got_urls = await site.evaluate(f"({src_fn})()")
+        ok('page links: site icon and logo left out', got_urls == ['https://img.batcave.biz/img/18/1/2/1-a.jpg?s=x', 'https://img.batcave.biz/img/18/1/2/2-b.jpg?s=y'], got_urls)
+
         # ================= the debug log: a trade, start to finish =================
         await J("DBG.clear()")
         await J("act.tab({t:'get'}); act.scr()"); await w(200)

@@ -168,7 +168,8 @@ const BC = {
   sourceUrls: () => {
     const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
     const re = /https?:\/\/[^"'\s<>()]*batcave[^"'\s<>()]*?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>()]*)?/gi, out = [];
-    for (const m of html.matchAll(re)) if (!out.includes(m[0])) out.push(m[0]);
+    // the site's own icons and logos are in the code too: only the pages count
+    for (const m of html.matchAll(re)) if (!out.includes(m[0]) && !/android-chrome|apple-touch|favicon|\/logo|\/icons?\/|\/static\//i.test(m[0])) out.push(m[0]);
     return out;
   },
   turn: async prev => {
@@ -470,7 +471,7 @@ async function pagesFor(S, x) {
   for (const [i, reader] of x.hrefs.entries()) {
     if (x.hrefs.length > 1) note(`${x.label}: finding the pages of part ${i + 1} of ${x.hrefs.length}`);
     const p = await bcReaderPages(reader);
-    dbg('scraper', `${x.label}${x.hrefs.length > 1 ? ` part ${i + 1}` : ''}: ${p.length} pages at ${reader}`);
+    dbg('scraper', `${x.label}${x.hrefs.length > 1 ? ` part ${i + 1}` : ''}: ${p.length} pages at ${reader}${p.length ? `; first page ${String(p[0]).slice(0, 140)}` : ''}`);
     if (!p.length) throw new Error('No pages found' + (x.hrefs.length > 1 ? ` in part ${i + 1}` : '') + '.');
     pages.push(...p); refs.push(...p.map(() => reader)); parts.push(p.length);
   }
@@ -485,7 +486,8 @@ const bcReaderPages = reader => withSite(async () => {
     if (first) {   // often the page code already lists every image in order: then no flipping is needed
       first = false;
       const listed = await sEval(BC.sourceUrls).catch(() => null);
-      if (listed && d.total && found.size && listed.length === d.total && [...found].every(([n, s]) => listed[n - 1] === s)) return listed;
+      if (listed && d.total && found.size && listed.length === d.total && [...found].every(([n, s]) => listed[n - 1] === s)) { dbg('scraper', `All ${listed.length} page links were in the reader's code (no page turning needed)`); return listed; }
+      if (listed) dbg('scraper', `Page links in the reader's code: ${listed.length} (the reader has ${d.total}), so turning the pages`);
     }
     if (d.total && found.size >= d.total) break;
     stalls = found.size > before ? 0 : stalls + 1;

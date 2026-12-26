@@ -165,11 +165,14 @@ const BC = {
       return [parseInt(w.dataset.page), src];
     }) };
   },
-  sourceUrls: () => {
+  sourceUrls: (r) => {
+    // r, from the site rules: the text in a page picture's address, and the links to ignore
+    r = r || { image: 'batcave', ignore: 'android-chrome|apple-touch|favicon|/logo|/icons?/|/static/' };
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
-    const re = /https?:\/\/[^"'\s<>()]*batcave[^"'\s<>()]*?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>()]*)?/gi, out = [];
+    const re = new RegExp(`https?:\\/\\/[^"'\\s<>()]*${esc(r.image)}[^"'\\s<>()]*?\\.(?:jpe?g|png|webp|avif|gif)(?:\\?[^"'\\s<>()]*)?`, 'gi'), skip = new RegExp(r.ignore, 'i'), out = [];
     // the site's own icons and logos are in the code too: only the pages count
-    for (const m of html.matchAll(re)) if (!out.includes(m[0]) && !/android-chrome|apple-touch|favicon|\/logo|\/icons?\/|\/static\//i.test(m[0])) out.push(m[0]);
+    for (const m of html.matchAll(re)) if (!out.includes(m[0]) && !skip.test(m[0])) out.push(m[0]);
     return out;
   },
   turn: async prev => {
@@ -237,7 +240,8 @@ function bcItems(links, name) {
 }
 
 /* ---- MangaDex (its public API) ---- */
-const MD = 'https://api.mangadex.org', MD_RATINGS = ['safe', 'suggestive', 'erotica'];
+let BCU = 'https://batcave.biz';            // the addresses come from the site rules (rules.js)
+let MD = 'https://api.mangadex.org'; const MD_RATINGS = ['safe', 'suggestive', 'erotica'];
 const qs = o => Object.entries(o).flatMap(([k, v]) => [].concat(v).map(x => encodeURIComponent(k) + '=' + encodeURIComponent(x))).join('&');
 const mdTitle = a => (a.title || {}).en || ((a.altTitles || []).find(t => t.en) || {}).en || Object.values(a.title || {})[0] || 'Untitled';
 const chNum = c => { const n = parseFloat(c.chapter); return c.chapter != null && !isNaN(n) ? n : null; };
@@ -274,7 +278,7 @@ async function mdPages(id) {
 }
 
 /* ---- WeebCentral (plain web pages; the site browser only if it asks) ---- */
-const WC = 'https://weebcentral.com', ULID = '[0-9A-HJKMNP-TV-Z]{26}';
+let WC = 'https://weebcentral.com'; const ULID = '[0-9A-HJKMNP-TV-Z]{26}';
 let wcViaSite = false;
 async function wcText(path) {
   const url = WC + path;
@@ -314,8 +318,8 @@ async function wcPages(chapterId) {
 }
 
 /* ---- search everywhere ---- */
-const bcSearch = (q, pages = 10) => withSite(async () => {
-  const base = 'https://batcave.biz/search/' + encodeURIComponent(q), out = [], seen = new Set();
+const bcSearch = (q, pages = RULES.get().batcave.searchPages) => withSite(async () => {
+  const base = BCU + '/search/' + encodeURIComponent(q), out = [], seen = new Set();
   let total = null;
   for (let n = 1; n <= pages; n++) {
     await sGo(n === 1 ? base : `${base}/page/${n}/`); await sUntil(BC.done);
@@ -331,8 +335,10 @@ const bcSearch = (q, pages = 10) => withSite(async () => {
 /** A pasted link instead of a name: open that series directly. */
 function fromLink(s) {
   s = s.trim(); let m;
-  if ((m = s.match(/batcave\.biz\/(\d+)-[^\s#?]+\.html/i))) return { src: 'Batcave', title: '', url: 'https://batcave.biz/' + s.split('batcave.biz/')[1].split(/[#?\s]/)[0] };
-  if ((m = s.match(/batcave\.biz\/reader\/(\d+)\/(\d+)/i))) return { src: 'Batcave', title: '', reader: `https://batcave.biz/reader/${m[1]}/${m[2]}`, sid: m[1] };
+  // Batcave, at any of its addresses (old links keep working after it moves); always opened at its current one
+  const bl = RULES.bcLink(s);
+  if (bl && (m = bl[2].match(/^(\d+)-[^\s#?/]+\.html/i))) return { src: 'Batcave', title: '', url: BCU + '/' + m[0] };
+  if (bl && (m = bl[2].match(/^reader\/(\d+)\/(\d+)/i))) return { src: 'Batcave', title: '', reader: `${BCU}/reader/${m[1]}/${m[2]}`, sid: m[1] };
   if ((m = s.match(/mangadex\.org\/(title|chapter)\/([0-9a-f-]{36})/i))) return { src: 'MangaDex', title: '', [m[1] === 'title' ? 'id' : 'chapterId']: m[2].toLowerCase() };
   if ((m = s.match(new RegExp(`weebcentral\\.com/(series|chapters)/(${ULID})`, 'i')))) return { src: 'WeebCentral', title: '', [m[1].toLowerCase() === 'series' ? 'id' : 'chapterId']: m[2].toUpperCase() };
   return null;
@@ -482,10 +488,10 @@ const bcReaderPages = reader => withSite(async () => {
   const found = new Map();
   for (let stalls = 0, first = true; ;) {
     const d = await sEval(BC.collect), before = found.size;
-    for (const [n, src] of d.pages) if (src && !src.startsWith('data:') && src.includes('batcave') && !found.has(n)) found.set(n, src);
+    for (const [n, src] of d.pages) if (src && !src.startsWith('data:') && src.includes(RULES.get().batcave.pageImage) && !found.has(n)) found.set(n, src);
     if (first) {   // often the page code already lists every image in order: then no flipping is needed
       first = false;
-      const listed = await sEval(BC.sourceUrls).catch(() => null);
+      const listed = await sEval(BC.sourceUrls, RULES.js()).catch(() => null);
       if (listed && d.total && found.size && listed.length === d.total && [...found].every(([n, s]) => listed[n - 1] === s)) { dbg('scraper', `All ${listed.length} page links were in the reader's code (no page turning needed)`); return listed; }
       if (listed) dbg('scraper', `Page links in the reader's code: ${listed.length} (the reader has ${d.total}), so turning the pages`);
     }
@@ -641,7 +647,9 @@ Object.assign(screens, {
     const list = SCR.searching ? '<p class="empty soft">Searching</p>' : !SCR.results ? `<p class="soft" style="padding:4px var(--pad) 0">Type a name, or paste a link to a series or chapter from one of these sites.</p>`
       : SCR.results.length ? SCR.results.map((r, i) => row('find', r.title, [r.src, r.year, r.info].filter(Boolean).join(' \u00b7 '), `data-act="scropen" data-i="${i}"`)).join('') : '<p class="empty soft">Nothing found. Try a shorter name.</p>';
     return title('Comic Scraper', 1) + `<form id="scrq" class="scr-form"><input name="q" type="search" enterkeyhint="search" placeholder="Batman, Teen Titans 2003, One Piece" value="${esc(SCR.q)}" autocomplete="off"><button class="btn hot">Search</button></form>
-      <div class="chips">${chips}</div>${busyLine()}${SCR.problems.map(p => `<p class="soft scr-bad">Couldn\u2019t search ${esc(p)}</p>`).join('')}<div>${list}</div>${queueLine()}`;
+      ${RULES.get().notice ? `<p class="scr-notice">${ic('info')}<span>${esc(RULES.get().notice)}</span></p>` : ''}
+      <div class="chips">${chips}</div>${busyLine()}${SCR.problems.map(p => `<p class="soft scr-bad">Couldn\u2019t search ${esc(p)}</p>`).join('')}<div>${list}</div>${queueLine()}
+      <div class="btns" style="padding:18px var(--pad) 8px"><button class="btn quiet" data-act="sitecheck">Check the sites</button></div>`;
   },
   scrseries(S) {
     if (S.err) return title(S.title || S.src, 1) + `<div class="empty"><h2>Couldn\u2019t open this</h2><p>${esc(S.err)}</p></div>`;

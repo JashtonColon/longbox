@@ -13,6 +13,8 @@ Android comic and book reader. No ads, no account, no tracking.
   - **Follow** a series: once a day, when Longbox opens, new issues or chapters download by themselves.
   - **League of Comic Geeks reading lists**: paste a list; each series is matched to Batcave and every issue that's out downloads in reading order (`0001 - Title #1.cbz`). The list also becomes a reading order.
   - Downloads keep going with the screen off, with a notification showing progress and a Stop button.
+- Site rules: Batcave's address and page patterns, and the MangaDex and WeebCentral addresses, come from `rules/sites.json` in the Comic Scraper repository (fetched when Longbox opens, last good copy kept, built-in copy in `assets/rules.js`). Editing that file fixes Longbox and Comic Scraper at once when a site moves. **Check the sites** on the Comic Scraper screen tests each site.
+- Debug log (Settings → Debug log): every Comic Scraper step, save and library scan, with Share and Copy.
 - Google Drive sync of reading progress, ratings and reading orders (Settings → Google Drive sync).
 - Updates itself: once a day (or from Settings → Updates) it checks this repo's latest GitHub release, and **Update now** downloads the APK and opens Android's installer. Only a newer Longbox from this repo's releases, signed with the same key, is accepted.
 - Android 7.0 or newer.

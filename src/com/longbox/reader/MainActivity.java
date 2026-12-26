@@ -436,7 +436,7 @@ public class MainActivity extends Activity implements Core.Platform {
 
     // ---- saved data -------------------------------------------------------------------
 
-    static final List<String> STORES = Arrays.asList("state", "settings", "catalogs", "follows", "lists", "orders", "meta", "debuglog");
+    static final List<String> STORES = Arrays.asList("state", "settings", "catalogs", "follows", "lists", "orders", "meta", "debuglog", "rules");
     String load(String n) {
         if (!STORES.contains(n)) return "";
         try { return new String(Core.readAll(new FileInputStream(new File(getFilesDir(), n + ".json"))), "UTF-8"); }

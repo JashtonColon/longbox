@@ -374,8 +374,8 @@ const LISTS = (() => {
     if (e.target.id === 'rlq') { e.preventDefault(); e.stopImmediatePropagation(); const u = String(new FormData(e.target).get('u') || '');
       L.err = ''; load(u).then(p => { push('rlplan', p.name); findAll(p); }).catch(err => { L.err = errText(err); say(''); }); }
     if (e.target.id === 'rlpaste') { e.preventDefault(); e.stopImmediatePropagation(); const f = e.target, p = plans[f.dataset.n], g = p && p.groups[f.dataset.g], u = String(new FormData(f).get('u') || '').trim();
-      const m = u.match(/batcave\.biz\/(\d+-[^\s#?]+\.html)/i); if (!m || !g) return toast('That isn\u2019t a Batcave series page.');
-      g.match = { title: u, name: g.name, year: null, url: 'https://batcave.biz/' + m[1] }; g.status = 'confirmed'; g.include = true; g.found = null; save(); close(); render(true);
+      const bl = RULES.bcLink(u), m = bl && bl[2].match(/^\d+-[^\s#?/]+\.html/i); if (!m || !g) return toast('That isn\u2019t a Batcave series page.');
+      g.match = { title: u, name: g.name, year: null, url: BCU + '/' + m[0] }; g.status = 'confirmed'; g.include = true; g.found = null; save(); close(); render(true);
       bcSeriesLinks(g.match.url).then(r => { g.match.title = r.title || g.match.title; return verify(p, g); }).then(() => { save(); paint(); }).catch(() => {}); }
   }, true);
   return { plans: () => plans, L, lookup, titleScore, scoreCand, cand, splitTitle, issueMap, queries };

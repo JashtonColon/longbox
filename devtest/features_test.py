@@ -53,7 +53,7 @@ async def main():
             if key in BAT: return await r.fulfill(status=200, body=BAT[key], content_type='text/html')
             if key.startswith('/search/'):
                 q = unquote(key[8:]).lower().replace('%20', ' ')
-                body = search_page(1, [TT[0], ('201-teen-titans-go.html', 'Teen Titans Go! (2014)')], 2) if 'teen titans' in q and 'page/' not in q else empty_search()
+                body = search_page(1, [TT[0], ('201-teen-titans-go.html', 'Teen Titans Go! (2014)')], 2) if ('teen titans' in q or 'batman' in q) and 'page/' not in q else empty_search()
                 return await r.fulfill(status=200, body=body, content_type='text/html')
             if key == '/': return await r.fulfill(status=200, body=page('home'), content_type='text/html')
             await r.fulfill(status=404, body='nope')
@@ -242,6 +242,35 @@ async def main():
         await site.evaluate("""() => { document.body.innerHTML = '<link rel=icon href="https://batcave.biz/android-chrome-192x192.png"><script>var p=["https:\\/\\/img.batcave.biz\\/img\\/18\\/1\\/2\\/1-a.jpg?s=x","https:\\/\\/img.batcave.biz\\/img\\/18\\/1\\/2\\/2-b.jpg?s=y"]</script><img src="https://batcave.biz/templates/x/logo.png">'; }""")
         got_urls = await site.evaluate(f"({src_fn})()")
         ok('page links: site icon and logo left out', got_urls == ['https://img.batcave.biz/img/18/1/2/1-a.jpg?s=x', 'https://img.batcave.biz/img/18/1/2/2-b.jpg?s=y'], got_urls)
+
+        # ================= site rules (shared with the Comic Scraper app) =================
+        cs_rules = '/home/claude/cs/rules/sites.json'
+        if os.path.exists(cs_rules):
+            ok('built-in rules match the Comic Scraper app\u2019s rules/sites.json', await J("RULES.DEFAULTS") == json.load(open(cs_rules)))
+        good = await J("JSON.stringify(RULES.clean(RULES.DEFAULTS)) === JSON.stringify(RULES.DEFAULTS)")
+        bad = await J("""(() => { const b = JSON.parse(JSON.stringify(RULES.DEFAULTS)); Object.assign(b.batcave, {site: 'http://evil.example/x', pageLinksIgnore: '(unclosed', searchPages: 999, pageImage: 'a b<'}); b.mangadex.api = 'javascript:alert(1)';
+          const r = RULES.clean(b); return r.batcave.site === 'https://batcave.biz' && r.batcave.searchPages === 10 && r.batcave.pageImage === 'batcave' && r.mangadex.api === 'https://api.mangadex.org' && RULES.clean({format: 2}) === null && RULES.clean('x') === null; })()""")
+        ok('rules: valid file taken, bad values ignored one by one', good and bad)
+        # Batcave moves to a new address: old links still work and open at the new one
+        await J("""(() => { const m = JSON.parse(JSON.stringify(RULES.DEFAULTS)); m.batcave.site = 'https://batcave.xyz'; m.batcave.hosts = ['batcave.biz']; m.notice = 'Batcave moved to batcave.xyz'; window.__moved = RULES.clean(m); })()""")
+        await J("Native.save('rules', JSON.stringify(window.__moved))"); await pg.reload(); await w(1500)
+        ok('a saved new address is used after a restart', await J("BCU") == 'https://batcave.xyz' and (await J("RULES.source()")).startswith("saved copy"))
+        ok('old links open at the new address', await J("fromLink('https://batcave.biz/17720-teen-titans-2003.html').url") == 'https://batcave.xyz/17720-teen-titans-2003.html' and await J("fromLink('batcave.xyz/reader/17720/236001').reader") == 'https://batcave.xyz/reader/17720/236001')
+        await J("act.tab({t:'get'}); act.scr()"); await w(300)
+        ok('the notice shows on Comic Scraper', 'Batcave moved to batcave.xyz' in await J("document.getElementById('view').innerText"))
+        await shot('f02e-notice')
+        await J("Native.save('rules', 'null')"); await pg.reload(); await w(1500)
+        ok('back to the built-in rules', await J("BCU") == 'https://batcave.biz' and await J("RULES.source()") == 'built in')
+        # Check the sites
+        await J("act.tab({t:'get'}); act.scr()"); await w(200)
+        await J("document.querySelector('[data-act=sitecheck]').click()")
+        ok('Check the sites finishes', await until("!SITECHECK.C.busy && SITECHECK.C.res.length === 5", 90000), await J("SITECHECK.C.res"))
+        sres = await J("SITECHECK.C.res.map(x => [x.name, x.ok])")
+        ok('it checks each site', [n for n, _ in sres] == ['Batcave', 'MangaDex', 'WeebCentral', 'League of Comic Geeks', 'Site rules'], sres)
+        ok('Batcave and MangaDex fine here; the fake League of Comic Geeks home page is missing', dict(sres)['Batcave'] and dict(sres)['MangaDex'] and not dict(sres)['League of Comic Geeks'], sres)
+        t = await J("$('#sheet').innerText")
+        ok('and says which are broken', 'Problems with' in t and 'League of Comic Geeks' in t, t)
+        await shot('f02f-sitecheck'); await J("close()"); await w(300)
 
         # ================= the debug log: a trade, start to finish =================
         await J("DBG.clear()")

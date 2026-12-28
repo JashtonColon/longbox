@@ -4,3 +4,6 @@ build/
 # signing key: never commit
 *.keystore
 __pycache__/
+desktop/node_modules/
+desktop/dist/
+!desktop/build/

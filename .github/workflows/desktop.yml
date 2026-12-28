@@ -1,0 +1,48 @@
+# Builds Longbox for Windows. On a version tag (v1.4...) it also adds Longbox-Setup.exe to that tag's
+# release, once release.yml (or you) has made the release with the APK.
+name: Build Longbox for Windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Use the tag's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          [[ "$v" == *.*.* ]] || v="$v.0"
+          npm version "$v" --no-git-tag-version --allow-same-version
+      - run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Longbox-Setup
+          path: desktop/dist/Longbox-Setup.exe
+      - name: Add it to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 40); do
+            if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" dist/Longbox-Setup.exe --clobber; exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::No release for $GITHUB_REF_NAME after 20 minutes. Longbox-Setup.exe is in this run's artifacts."

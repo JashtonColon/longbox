@@ -1,0 +1,42 @@
+/* Desktop: the phone's screens in a window, with a mouse */
+html{-webkit-user-drag:none}img{-webkit-user-drag:none}
+::-webkit-scrollbar{width:12px;height:12px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;border:3px solid transparent;background-clip:content-box}::-webkit-scrollbar-thumb:hover{background-color:var(--soft)}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+#view h1{font-size:40px}
+.icon:hover{background:var(--sunk)}.chrome .icon:hover{background:#2A3857}
+.btn:hover{filter:brightness(1.08)}.btn.quiet:hover{background:var(--sunk);filter:none}.link:hover,.pick:hover{text-decoration:underline}
+.book:hover .cover,.book:hover .run .cover{box-shadow:0 0 0 3px var(--yellow)}
+.item:not([disabled]):hover,.menu button:hover{background:var(--sunk);box-shadow:-10px 0 0 var(--sunk),10px 0 0 var(--sunk);border-radius:2px}
+#nav button:not(.on):hover i{background:var(--sunk)}
+.chip:not(.on):hover span{border-color:var(--ink)}
+.panel:hover img.shot{transform:scale(1.02)}
+select,input{outline-offset:0}
+
+/* cards open in the middle of the window */
+.card{inset:0;margin:auto;width:min(560px,calc(100% - 40px));height:fit-content;max-height:min(86%,860px);border-radius:24px;padding:26px 28px 28px;transform:translateY(14px);opacity:0;transition:transform .22s var(--ease),opacity .18s}
+.open .card{opacity:1}
+
+.shelf-go{display:flex;margin-left:auto}.shelf-go .icon{width:40px;height:40px}.shelf-go .icon svg{width:20px;height:20px}.shelf-go .icon:last-child svg{transform:scaleX(-1)}
+section>header .link+.shelf-go{margin-left:12px}section>header .link{margin-left:auto}
+body.dropping:after{content:"Drop a comic to read it, or a folder to add it to your library";position:fixed;inset:14px;z-index:40;display:grid;place-items:center;padding:24px;text-align:center;font:400 34px/1.1 League,sans-serif;color:#16213A;background:rgba(255,199,44,.94);border-radius:20px;pointer-events:none}
+#reader .chrome.t{padding:6px}.chrome.b input[type=range]{cursor:pointer}
+
+@media(min-width:700px){
+  .grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:26px 18px}.shelf{gap:18px}.shelf .book{width:150px}
+  /* lists and forms keep a readable width; covers use the whole window */
+  .src,.scr-form,.scr-opts,.dbg-facts,.dbg-out,.scr-notice,#view>p,section>p{max-width:860px}
+  .find{max-width:560px}
+}
+/* Home on a wide window: the comic page becomes a landscape one, big panel left, two stacked right */
+@media(min-width:900px){
+  .strip.n2,.strip.n3{grid-template-columns:1.75fr 1fr;height:min(56vh,520px);background:var(--paper);gap:0}
+  .strip .splash,.strip.n1 .splash{height:100%}.strip.n1{height:min(56vh,520px)}
+  .n2 .splash,.n3 .splash{clip-path:polygon(0 0,100% 0,calc(100% - 44px) 100%,0 100%)}
+  .n2 .splash .words,.n3 .splash .words{bottom:22px;right:60px}
+  .strip .row{margin:0 0 0 -34px;height:100%;flex-direction:column;gap:10px}
+  .strip .row .low{flex:1;width:100%;margin:0}
+  .n2 .row .low.a{clip-path:polygon(44px 0,100% 0,100% 100%,0 100%)}
+  .n3 .row .low.a{width:100%;clip-path:polygon(44px 0,100% 0,100% 100%,22.4px 100%)}
+  .n3 .row .low.b{width:100%;margin:0;clip-path:polygon(21.6px 0,100% 0,100% 100%,0 100%)}
+  .low.a .words,.low.b .words{left:58px;right:16px;bottom:52px}.low.a .cap,.low.b .cap{left:58px;bottom:14px}
+  .panel h2{font-size:52px}
+}

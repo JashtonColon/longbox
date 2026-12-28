@@ -1,6 +1,6 @@
 # Longbox
 
-Android comic and book reader. No ads, no account, no tracking.
+Comic and book reader for Android and Windows. No ads, no account, no tracking.
 
 - Reads CBZ, CBR (RAR4 and RAR5), CBT, ZIP, PDF and EPUB. Files are recognized by content, so a zip named `.cbr` opens. CB7 is not supported.
 - Finds CBZ/CBR/CBT anywhere on the phone. PDF, EPUB and ZIP only in chosen folders and in `Comics`.
@@ -18,6 +18,14 @@ Android comic and book reader. No ads, no account, no tracking.
 - Google Drive sync of reading progress, ratings and reading orders (Settings → Google Drive sync).
 - Updates itself: once a day (or from Settings → Updates) it checks this repo's latest GitHub release, and **Update now** downloads the APK and opens Android's installer. Only a newer Longbox from this repo's releases, signed with the same key, is accepted.
 - Android 7.0 or newer.
+
+## Longbox for Windows
+`desktop/` is the Windows app (Electron). It runs the phone app's own screens from `assets/`, so a change there reaches both.
+- Books: everything in `Documents\Comics` (the Comic Scraper PC app's folder too) and in folders you add; CBZ, CBR and CBT anywhere in your user folder.
+- Keys: arrows, Space, Page Up/Down, Home/End, mouse wheel; Ctrl+wheel or `+` `-` `0` to zoom; F or F11 fullscreen; Esc back; Ctrl+F search; F5 scan again.
+- `main.js` does what the Java files do on the phone; `preload.js` is the `Native` bridge; `lib/` has the library, zip, downloads, Drive sync and updater; `lib/assets.js` swaps the few words that say "phone"; `screen/` has the desktop extras. PDF pages and covers are drawn in a hidden sandboxed page (`screen/helper.js`).
+- Build: `cd desktop && npm install && npm run dist` makes `dist/Longbox-Setup.exe`. Test: `npm test` (Linux).
+- Releases: `.github/workflows/desktop.yml` builds it on every `vX.Y` tag and adds it to that release. Its updater offers only releases that have `Longbox-Setup.exe`. Keep the APK in every release too: phones look at the newest one.
 
 ## Layout
 - `src/.../Core.java`, `Book.java`: scanning, opening files, thumbnails, `/meta/<id>` (a comic's ComicInfo.xml). No Android code, so they run on a PC.

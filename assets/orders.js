@@ -1,6 +1,6 @@
 'use strict';
 /* ---- Reading orders: your own list of books across series and folders (an event like House of X
-   then Powers of X), read in that order. A Comic Geeks list becomes one when it downloads.
+   then Powers of X), read in that order. A downloaded reading list becomes one when it downloads.
    Saved in orders.json: [{id, name, items: [key], up}], a key being "<folder>/<file name>", so a
    book is found again after rescans, or once it's downloaded. ---- */
 
@@ -19,7 +19,7 @@ const ORDERS = (() => {
     const o = { id: id || 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim() || 'Reading order', items: keys || [], up: Date.now() };
     list.unshift(o); save(); return o;
   }
-  /** From a downloaded Comic Geeks list: its folder, files named "0001 - Title #1". */
+  /** From a downloaded reading list: its folder, files named "0001 - Title #1". */
   function fromList(p, dir, files) {
     const id = 'list:' + p.name, keys = files.map(f => dir + '/' + f), o = get(id);
     if (o) { o.items = keys; o.name = p.name; touch(o); } else make(p.name, keys, id);

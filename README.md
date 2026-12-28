@@ -11,7 +11,7 @@ Android comic and book reader. No ads, no account, no tracking.
 - Get comics: Digital Comic Museum, Comic Book Plus, two Internet Archive picks, any OPDS server, and the Comic Scraper PC app's shared library ("Download all" saves into series folders).
 - Comic Scraper (in Get comics): search Batcave, MangaDex and WeebCentral, or paste a series or chapter link, then download issues, trades (TPBs, each one file even when the site splits it into parts) or chapters into `Comics/<series>`. Each comic gets a ComicInfo.xml. Choose a number range or every one; comics already in the folder are skipped. When Batcave shows a "verify you are human" check, its page comes to the front so you can tap it.
   - **Follow** a series: once a day, when Longbox opens, new issues or chapters download by themselves.
-  - **League of Comic Geeks reading lists**: paste a list; each series is matched to Batcave and every issue that's out downloads in reading order (`0001 - Title #1.cbz`). The list also becomes a reading order.
+  - **Reading lists** from [Comic Book Reading Orders](https://comicbookreadingorders.com) and League of Comic Geeks: paste a link; each series is matched to Batcave and every issue that's out downloads in reading order (`0001 - Title #1.cbz`). The list also becomes a reading order.
   - Downloads keep going with the screen off, with a notification showing progress and a Stop button.
 - Site rules: Batcave's address and page patterns, and the MangaDex and WeebCentral addresses, come from `rules/sites.json` in the Comic Scraper repository (fetched when Longbox opens, last good copy kept, built-in copy in `assets/rules.js`). Editing that file fixes Longbox and Comic Scraper at once when a site moves. **Check the sites** on the Comic Scraper screen tests each site.
 - Debug log (Settings → Debug log): every Comic Scraper step, save and library scan, with Share and Copy.
@@ -30,7 +30,7 @@ Android comic and book reader. No ads, no account, no tracking.
 - `src/.../Updater.java` and `assets/update.js`: the built-in updater.
 - `assets/`: screens and reader (`app.js`, `app.css`). `unrar-worker.js` is built from node-unrar-js (MIT) by `devtest/rar-worker.js`.
   - `scraper.js`: Comic Scraper's screens and site reading (ported from the Comic Scraper app's Python engine).
-  - `follow.js`: Follow. `lists.js`: Comic Geeks reading lists (port of the app's `readinglist.py`). `orders.js`: reading orders.
+  - `follow.js`: Follow. `lists.js`: reading lists from Comic Book Reading Orders and League of Comic Geeks (port of the app's `readinglist.py`). `orders.js`: reading orders.
 - Saved data (app storage): `state.json` (per book: page, finished, rating, last changed), `settings.json`, `catalogs.json`, `follows.json`, `lists.json`, `orders.json`, `drive.json`.
 - `build.sh` makes the APK. It needs `longbox.keystore` next to it: without it, it makes a new key, and a build with a new key won't install over Longbox on a phone.
 
@@ -51,7 +51,7 @@ That makes a test phone (`devtest/make_comics.py`), starts `devtest/DevServer.ja
 - `scraper_test.py`: Comic Scraper against fake copies of Batcave, MangaDex and WeebCentral.
 - `update_test.py`: the updater's screens.
 - `fixes_test.py`: a series with two titles; swiping a sheet closed.
-- `features_test.py`: comic details, Follow, background downloads, Comic Geeks lists (fake League of Comic Geeks), reading orders, next issue, two-page spreads, mark read, storage, Google Drive sync, the PC app's shared library.
+- `features_test.py`: comic details, Follow, background downloads, reading lists (fake League of Comic Geeks and Comic Book Reading Orders), reading orders, next issue, two-page spreads, mark read, storage, Google Drive sync, the PC app's shared library.
 - `GrabTest.java`: saving comics from a local web server.
 
 Needs Playwright with Chromium, cairocffi (pip), rar and poppler-utils (apt).

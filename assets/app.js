@@ -103,7 +103,7 @@ const screens = {
       ${typeof DL === 'object' && DL.rows().length ? row('get', 'Downloads', (k => [k.left ? `${k.left} left` : 'Nothing downloading', k.saved ? `${k.saved} saved` : '', k.failed ? `${k.failed} didn\u2019t download` : ''].filter(Boolean).join(' \u00b7 '))(DL.counts()), 'data-act="downloads"') : ''}
       ${row('find', 'Find a comic or manga', 'Search Batcave, MangaDex and WeebCentral, then get single issues, trades or chapters.', 'data-act="scr"')}
       ${row('again', 'Series you follow', 'New issues and chapters download by themselves.', 'data-act="following"')}
-      ${row('list', 'Comic Geeks reading list', 'Paste a League of Comic Geeks list and get every issue in reading order.', 'data-act="rl"')}</section>
+      ${row('list', 'Reading lists', 'Paste a link from Comic Book Reading Orders or League of Comic Geeks and get every issue in order.', 'data-act="rl"')}</section>
     <section><header><h2>Free comic museums</h2></header>
       ${row('globe', 'Digital Comic Museum', 'Golden Age comics, 1930s to 1950s. Free account needed to download.', 'data-act="site" data-u="https://digitalcomicmuseum.com/"')}
       ${row('globe', 'Comic Book Plus', 'Golden and Silver Age comics, pulps and strips. Free account needed to download.', 'data-act="site" data-u="https://comicbookplus.com/"')}</section>

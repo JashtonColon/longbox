@@ -196,13 +196,14 @@ const WC_READY = () => !!document.querySelector('a[href*="/series/"]');
 const FETCH_TEXT = async u => { const r = await fetch(u, { credentials: 'include' }); if (!r.ok) throw new Error('error ' + r.status); return r.text(); };
 
 /* ---- Batcave: issue names ---- */
-const normNum = n => { n = String(n).toLowerCase().replace(/,/g, '').trim().replace(/^#/, ''); if (['1m', 'one million', '1000000'].includes(n)) return '1000000'; return /^\d+$/.test(n) ? String(parseInt(n, 10)) : n; };
+/* Marvel's "#24.NOW" and "#8.INH" are plain #24 and #8 with a banner (".1" and ".MU" are other comics) */
+const normNum = n => { n = String(n).toLowerCase().replace(/,/g, '').trim().replace(/^#/, '').replace(/^(\d+)\.(now|inh)$/, '$1'); if (['1m', 'one million', '1000000'].includes(n)) return '1000000'; return /^\d+$/.test(n) ? String(parseInt(n, 10)) : n; };
 const fullYear = t => String(+t >= 30 ? 1900 + +t : 2000 + +t);
 function bcKey(title) {          // 'X (1938) Issue #892' -> [false, '892'], 'X _Annual 5' -> [true, '5']
   let m = title.match(/annual\s*#?\s*('\d\d\b|\d+)/i);
   if (m) return [true, m[1].startsWith("'") ? fullYear(m[1].slice(1)) : normNum(m[1])];
   const annualSeries = /annual/i.test(title);
-  m = title.match(/\bissue\s*#?\s*(-?[0-9][0-9.,/]*[a-zA-Z]?|[0-9]*[a-zA-Z]+[0-9]*)/i) || title.match(/#\s*(-?[0-9][0-9.,/]*[a-zA-Z]?)/);
+  m = title.match(/\b(?:issue\s*#?|#)\s*(\d+\.(?:now|inh))\b/i) || title.match(/\bissue\s*#?\s*(-?[0-9][0-9.,/]*[a-zA-Z]?|[0-9]*[a-zA-Z]+[0-9]*)/i) || title.match(/#\s*(-?[0-9][0-9.,/]*[a-zA-Z]?)/);
   return m ? [annualSeries, normNum(m[1])] : [annualSeries, '1'];
 }
 const PART = /\s*\(\s*part\s*(\d+)\s*\)/i;

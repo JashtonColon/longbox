@@ -1,6 +1,6 @@
 'use strict';
-/* ---- League of Comic Geeks reading lists: paste a list link; Longbox reads it (in the site browser),
-   works out which volume each series is, finds each series on Batcave, and downloads every issue
+/* ---- Reading lists from League of Comic Geeks and comicbookreadingorders.com: paste a link; Longbox
+   reads it (in the site browser), works out which volume each series is, finds each series on Batcave, and downloads every issue
    that's out into Comics/<list name> as "0001 - Title #1.cbz", in reading order. It also makes a
    Longbox reading order from it. Ported from the Comic Scraper app's readinglist.py.
    Saved in lists.json: {name: plan}. A plan: {name, url, items: [{pos, title, series, num, date, href}],
@@ -52,6 +52,7 @@ const LISTS = (() => {
       const last = g.last_year || first;
       if (start > first + 1) { s -= 0.3; c.fits = false; }
       else if (end && end !== 9999 && last > end + 1) { s -= 0.3; c.fits = false; }
+      else if (start > first) s -= 0.01;               // began the year after: possible, but one from the same year is likelier
       else if (first > start) s -= Math.min(0.001 * (first - start), 0.05);
     }
     return Math.round(s * 1000) / 1000;
@@ -161,6 +162,73 @@ const LISTS = (() => {
         return { title: a ? a.textContent.trim() : '', href: a ? a.getAttribute('href') : '', date: dt && dt.dataset.date ? Number(dt.dataset.date) : null }; }).filter(x => x.title);
     }
   };
+  /* the order on an open Comic Book Reading Orders page, top to bottom (the same script as readinglist.py's CBRO_JS).
+     events: also read the event orders it links to ("Read Infinity here") and put their issues where the link is */
+  const CBRO = {
+    ready: () => !!document.querySelector('ol.issues, .lockcard, a[href="/guides/"]'),
+    count: () => document.querySelectorAll('ol.issues li.issue').length,
+    list: async (events) => {
+      // a title without the hidden "(limited series)" and the "Patreon" tag
+      const txt = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.sr, .sub, .patreon-tag').forEach(x => x.remove());
+        return c.textContent.replace(/\s+/g, ' ').trim(); };
+      const issue = li => ({title: txt(li.querySelector('.issue-title')), year: Number(((li.querySelector('.year') || {}).textContent || '').replace(/\D/g, '').slice(0, 4)) || null});
+      const issues = d => [...d.querySelectorAll('ol.issues li.issue')].map(issue).filter(x => x.title);
+      const items = [], links = [];
+      for (const li of document.querySelectorAll('ol.issues > li')) {
+        if (li.classList.contains('issue')) { const x = issue(li); if (x.title) items.push(x); }
+        else if (li.classList.contains('evrow')) {
+          const a = li.querySelector('.ev-line a[href], a[href]'); if (!a) continue;
+          const ev = {title: txt(a), url: new URL(a.getAttribute('href'), location.href).href, count: Number(((li.querySelector('.tip') || {}).textContent || '').match(/(\d+)\s+issue/)?.[1]) || 0, added: 0};
+          links.push(ev);
+          if (events && new URL(ev.url).origin === location.origin) {
+            try { const r = await fetch(ev.url); if (r.ok) { const got = issues(new DOMParser().parseFromString(await r.text(), 'text/html')); ev.added = got.length; items.push(...got); } }
+            catch (e) { /* told below: added stays 0 */ }
+          }
+        }
+      }
+      return {name: txt(document.querySelector('main h1, h1')), items, events: links, locked: !!document.querySelector('[data-locked], .lockcard'), order: !!document.querySelector('ol.issues')};
+    }
+  };
+  const cbSite = () => RULES.get().comicbookreadingorders.site;
+  /** The path of a comicbookreadingorders.com link, or null if it's a link to somewhere else. */
+  function cbPath(s) {
+    const h = cbSite().split('//')[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), m = String(s).trim().match(new RegExp(`^(?:https?://)?(?:www\\.)?(?:${h}|comicbookreadingorders\\.com)(?=[/?#]|$)([^?#\\s]*)`, 'i'));
+    return m ? m[1] || '/' : null;
+  }
+  /** The site gives each issue's year and names later volumes ("Avengers Vol. 5 #1"); Batcave has "Avengers
+      (2012-2015)", so the row keeps the volume in its name but searches as "Avengers", and the years pick the right one. */
+  function cbPlan(name, rows, url) {
+    const seen = new Set(), items = [];
+    for (const r of rows) {
+      const k = r.title.toLowerCase() + '|' + r.year; if (seen.has(k)) continue; seen.add(k);      // an event lists an issue the order already has
+      items.push({ title: r.title, date: r.year ? Date.UTC(r.year, 0, 1) / 1000 : null });          // 1 January: only a year that hasn't started is "not out"
+    }
+    const p = build(name, items, url);
+    for (const g of Object.values(p.groups)) { const t = g.name.replace(/\s+Vol(?:ume)?\.?\s*\d+\b/gi, ' ').replace(/\s+/g, ' ').trim(); if (t && t !== g.name) g.title = t; }
+    return p;
+  }
+  async function loadCb(path, events) {
+    return withSite(async () => {
+      const url = cbSite() + path;
+      say('Reading the order from Comic Book Reading Orders');
+      await sGo(url); await sUntil(CBRO.ready);
+      let d = await sEval(CBRO.list, false);
+      if (d.locked && !d.items.length) { for (let i = 0; i < 12 && !(await sEval(CBRO.count)); i++) await sleep(500); d = await sEval(CBRO.list, false); }
+      if (!d.items.length) throw new Error(d.locked ? 'That reading order is only for the site\u2019s Patreon supporters, so there\u2019s no list to read. The ones without a Patreon tag work.'
+        : 'There\u2019s no reading order on that page. Open one on comicbookreadingorders.com (a guide, event or character) and paste its link.');
+      if (events && d.events.length) { say(`Adding the ${d.events.length} event${d.events.length === 1 ? '' : 's'} it links to`); d = await sEval(CBRO.list, true, 90000); }
+      // a list with its events is numbered differently, so it gets its own name and folder
+      const p = cbPlan(d.name + (d.events.some(e => e.added) ? ' (with events)' : ''), d.items, url);
+      p.events = d.events;
+      keepOld(p); plans[p.name] = p; save(); say('');
+      return p;
+    });
+  }
+  /** A list read again keeps the matches and choices made before. */
+  function keepOld(p) {
+    const old = plans[p.name];
+    if (old) for (const [k, g] of Object.entries(p.groups)) { const o = old.groups && old.groups[k]; if (o) for (const f of ['include', 'match', 'candidates', 'status', 'year', 'found', 'extra']) if (o[f] !== undefined && o[f] !== null) g[f] = o[f]; }
+  }
   function build(name, items, url) {
     const p = { name: name || 'Reading List', url, items: [], groups: {}, made: Date.now() };
     items.forEach((it, i) => {
@@ -178,9 +246,10 @@ const LISTS = (() => {
   const comicId = h => ((h || '').match(/\/comic\/(\d+)/) || [])[1] || null;
   const mixes = its => { const seen = new Set(); for (const it of its) { if (seen.has(it.num)) return true; seen.add(it.num); } const ys = its.map(it => yearOf(it.date)).filter(Boolean); return ys.length > 0 && Math.max(...ys) - Math.min(...ys) > 15; };
 
-  async function load(url) {
+  async function load(url, events) {
     url = url.trim();
-    if (!/leagueofcomicgeeks\.com\/.*\/lists\//i.test(url)) throw new Error('That isn\u2019t a League of Comic Geeks list link. It looks like leagueofcomicgeeks.com/profile/<name>/lists/<number>/<title>.');
+    const cb = cbPath(url); if (cb) return loadCb(cb, events);
+    if (!/leagueofcomicgeeks\.com\/.*\/lists\//i.test(url)) throw new Error('That isn\u2019t a reading list link. It should be a page on comicbookreadingorders.com, or look like leagueofcomicgeeks.com/profile/<name>/lists/<number>/<title>.');
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
     return withSite(async () => {
       say('Reading the list from League of Comic Geeks');
@@ -188,14 +257,14 @@ const LISTS = (() => {
       for (let last = -1, i = 0; i < 40; i++) { const n = await sEval(PAGE.count); if (n === last) break; last = n; await sleep(1200); }
       const d = await sEval(PAGE.list);
       if (!d.items.length) throw new Error('No issues found on that list page.');
-      const old = plans[d.name || 'Reading List'], p = build(d.name, d.items, url);
+      const p = build(d.name, d.items, url);
       const gs = Object.values(p.groups);
       for (const [i, g] of gs.entries()) {                    // which volume: the series' start year
         if (!g.first_href) continue;
         say(`Checking which volume each series is (${i + 1} of ${gs.length})`);
         try { const info = await sEval(PAGE.issueSeries, g.first_href, 30000); g.locg_series = info.series || ''; if (info.start && !g.annual) g.year = info.start; } catch (e) { /* keep the date's year */ }
       }
-      if (old) for (const [k, g] of Object.entries(p.groups)) { const o = old.groups && old.groups[k]; if (o) for (const f of ['include', 'match', 'candidates', 'status', 'year', 'found', 'extra']) if (o[f] !== undefined && o[f] !== null) g[f] = o[f]; }
+      keepOld(p);
       await volumes(p);
       plans[p.name] = p; save(); say('');
       return p;
@@ -334,19 +403,25 @@ const LISTS = (() => {
   const ST = { matched: ['ok', 'Found'], confirmed: ['ok', 'Found (you chose it)'], check: ['info', 'Probably right: check it'], 'not found': ['x', 'Not found on Batcave'], upcoming: ['again', 'Not out yet'], '': ['find', 'Not searched yet'] };
   screens.rl = () => {
     const saved = Object.values(plans).sort((a, b) => (b.made || 0) - (a.made || 0));
-    return title('Comic Geeks lists', 1) + `<form id="rlq" class="scr-form"><input name="u" type="url" inputmode="url" enterkeyhint="go" placeholder="leagueofcomicgeeks.com/profile/\u2026/lists/\u2026" autocomplete="off"><button class="btn hot" ${L.busy ? 'disabled' : ''}>Open</button></form>
-      <p class="soft" style="padding:0 var(--pad) 10px">Paste a reading list from League of Comic Geeks. Longbox finds each series on Batcave and downloads the issues in reading order.</p>
+    return title('Reading lists', 1) + `<form id="rlq" class="scr-form" novalidate><input name="u" type="url" inputmode="url" enterkeyhint="go" placeholder="comicbookreadingorders.com/\u2026" aria-label="Reading list link" autocomplete="off"><button class="btn hot" ${L.busy ? 'disabled' : ''}>Open</button></form>
+      <p class="soft" style="padding:0 var(--pad) 10px">Paste a reading order from comicbookreadingorders.com or a list from leagueofcomicgeeks.com. Longbox finds each series on Batcave and downloads the issues in reading order.</p>
+      <div style="padding:0 var(--pad) 10px"><button class="line" role="switch" aria-checked="${!!L.events}" data-act="rlev"><span>Add linked events<small class="soft" style="display:block;font-weight:400">Some orders say \u201cRead Infinity here\u201d. This puts that event\u2019s issues in their place.</small></span><span class="sw"></span></button></div>
       ${L.note ? `<p class="soft scr-note">${esc(L.note)}</p>` : ''}${L.err ? `<p class="soft scr-bad">${esc(L.err)}</p>` : ''}
       ${saved.map(p => row('list', p.name, `${p.items.length} issues \u00b7 ${Object.keys(p.groups).length} series`, `data-act="rlopen" data-n="${esc(p.name)}"`)).join('')}${queueLine()}`;
   };
+  /** The events an order links to that aren't in this list. */
+  function leftOut(p) {
+    const ev = (p.events || []).filter(e => !e.added); if (!ev.length) return '';
+    return `<p class="soft" style="padding:0 var(--pad) 10px">Not in this list: ${esc(ev.map(e => e.title + (e.count ? ` (${e.count} issues)` : '')).join(', '))}. ${(p.events.length > ev.length || / \(with events\)$/.test(p.name)) ? 'Longbox couldn\u2019t read them.' : 'To add them in their place, turn on Add linked events and open the link again.'}</p>`;
+  }
   screens.rlplan = name => {
-    const p = plans[name]; if (!p) return title('Comic Geeks lists', 1) + '<p class="empty soft">This list was removed.</p>';
+    const p = plans[name]; if (!p) return title('Reading lists', 1) + '<p class="empty soft">This list was removed.</p>';
     const gs = Object.values(p.groups), inc = gs.filter(g => g.include), out = p.items.filter(it => p.groups[it.series] && p.groups[it.series].include && isOut(it)).length;
     const counts = {}; for (const g of inc) { const k = g.status || ''; counts[k] = (counts[k] || 0) + 1; }
     const sum = Object.entries(counts).map(([k, n]) => `${n} ${(ST[k] || ST[''])[1].toLowerCase()}`).join(' \u00b7 ');
     return title(p.name, 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${p.items.length} issues, ${gs.length} series${sum ? ' \u00b7 ' + esc(sum) : ''}</p>
       <div class="btns" style="padding:0 var(--pad) 12px">${L.busy ? `<button class="btn" data-act="rlstop">Stop</button>` : `<button class="btn" data-act="rlfind" data-n="${esc(name)}">${inc.some(g => g.status) ? 'Find again' : 'Find on Batcave'}</button><button class="btn hot" data-act="rlget" data-n="${esc(name)}" ${inc.some(g => g.match) ? '' : 'disabled'}>Download ${out} issue${out === 1 ? '' : 's'}</button>`}</div>
-      ${L.note ? `<p class="soft scr-note">${esc(L.note)}</p>` : ''}${(p.missing || []).length ? `<p class="soft scr-bad">${p.missing.length} not found on Batcave: ${esc(p.missing.slice(0, 6).join(', '))}${p.missing.length > 6 ? '\u2026' : ''}</p>` : ''}${queueLine()}
+      ${L.note ? `<p class="soft scr-note">${esc(L.note)}</p>` : ''}${(p.missing || []).length ? `<p class="soft scr-bad">${p.missing.length} not found on Batcave: ${esc(p.missing.slice(0, 6).join(', '))}${p.missing.length > 6 ? '\u2026' : ''}</p>` : ''}${leftOut(p)}${queueLine()}
       <div>${gs.map(g => { const [i, t] = ST[g.status || ''] || ST['']; return row(g.include ? i : 'x', g.name, [g.include ? t : 'Skipped', g.found && g.found[1] ? `${g.found[0]} of ${g.found[1]} issue${g.found[1] === 1 ? '' : 's'}` : `${g.count} issue${g.count === 1 ? '' : 's'}`, g.match ? '\u2192 ' + g.match.title : ''].filter(Boolean).join(' \u00b7 '), `data-act="rlgroup" data-n="${esc(name)}" data-g="${esc(g.name)}"`); }).join('')}</div>
       <div class="btns" style="padding:16px var(--pad)"><button class="btn quiet" data-act="rldrop" data-n="${esc(name)}">Remove this list</button></div>`;
   };
@@ -355,11 +430,12 @@ const LISTS = (() => {
       <button class="line" role="switch" aria-checked="${!!g.include}" data-act="rlinc" data-n="${esc(p.name)}" data-g="${esc(g.name)}"><span>Download this series</span><span class="sw"></span></button>
       <div class="menu"><b style="display:block;padding-top:12px">Which Batcave series is it?</b>
       ${(g.candidates || []).slice(0, 8).map((c, i) => `<button data-act="rlpick" data-n="${esc(p.name)}" data-g="${esc(g.name)}" data-i="${i}"><span style="flex:1">${esc(c.title)}</span>${g.match && g.match.url === c.url ? ic('ok') : ''}</button>`).join('') || '<p class="soft">No search results yet. Tap Find on Batcave.</p>'}</div>
-      <form id="rlpaste" class="scr-form" style="padding:12px 0 0" data-n="${esc(p.name)}" data-g="${esc(g.name)}"><input name="u" type="url" inputmode="url" placeholder="Or paste its Batcave page" autocomplete="off"><button class="btn">Use</button></form>`, 'rlgroup');
+      <form id="rlpaste" novalidate class="scr-form" style="padding:12px 0 0" data-n="${esc(p.name)}" data-g="${esc(g.name)}"><input name="u" type="url" inputmode="url" placeholder="Or paste its Batcave page" autocomplete="off"><button class="btn">Use</button></form>`, 'rlgroup');
   }
   const planOf = d => plans[d.n], groupOf = d => plans[d.n] && plans[d.n].groups[d.g];
   Object.assign(act, {
     rl: () => { L.err = ''; push('rl', {}); },
+    rlev: () => { const f = $('#rlq input[name=u]'), u = f ? f.value : ''; L.events = !L.events; render(true); const n = $('#rlq input[name=u]'); if (n) n.value = u; },
     rlopen: d => push('rlplan', d.n),
     rlfind: d => { const p = planOf(d); if (p) findAll(p); },
     rlget: d => { const p = planOf(d); if (p) download(p); },
@@ -372,11 +448,11 @@ const LISTS = (() => {
   });
   document.addEventListener('submit', e => {
     if (e.target.id === 'rlq') { e.preventDefault(); e.stopImmediatePropagation(); const u = String(new FormData(e.target).get('u') || '');
-      L.err = ''; load(u).then(p => { push('rlplan', p.name); findAll(p); }).catch(err => { L.err = errText(err); say(''); }); }
+      L.err = ''; load(u, L.events).then(p => { push('rlplan', p.name); findAll(p); }).catch(err => { L.err = errText(err); say(''); }); }
     if (e.target.id === 'rlpaste') { e.preventDefault(); e.stopImmediatePropagation(); const f = e.target, p = plans[f.dataset.n], g = p && p.groups[f.dataset.g], u = String(new FormData(f).get('u') || '').trim();
       const bl = RULES.bcLink(u), m = bl && bl[2].match(/^\d+-[^\s#?/]+\.html/i); if (!m || !g) return toast('That isn\u2019t a Batcave series page.');
       g.match = { title: u, name: g.name, year: null, url: BCU + '/' + m[0] }; g.status = 'confirmed'; g.include = true; g.found = null; save(); close(); render(true);
       bcSeriesLinks(g.match.url).then(r => { g.match.title = r.title || g.match.title; return verify(p, g); }).then(() => { save(); paint(); }).catch(() => {}); }
   }, true);
-  return { plans: () => plans, L, lookup, titleScore, scoreCand, cand, splitTitle, issueMap, queries };
+  return { plans: () => plans, L, lookup, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
 })();

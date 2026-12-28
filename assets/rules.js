@@ -8,11 +8,12 @@
 const RULES = (() => {
   const URL = 'https://raw.githubusercontent.com/JashtonColon/Comic-Scraper/main/rules/sites.json';
   const DEFAULTS = {
-    format: 1, updated: '2026-12-26', notice: '',
+    format: 1, updated: '2026-12-27', notice: '',
     batcave: { site: 'https://batcave.biz', hosts: ['batcave.biz'], pageImage: 'batcave', pageLinksIgnore: 'android-chrome|apple-touch|favicon|/logo|/icons?/|/static/', searchPages: 10 },
     mangadex: { api: 'https://api.mangadex.org', site: 'https://mangadex.org' },
     weebcentral: { site: 'https://weebcentral.com' },
-    leagueofcomicgeeks: { site: 'https://leagueofcomicgeeks.com' }
+    leagueofcomicgeeks: { site: 'https://leagueofcomicgeeks.com' },
+    comicbookreadingorders: { site: 'https://comicbookreadingorders.com' }
   };
   const copy = o => JSON.parse(JSON.stringify(o));
   const site = v => typeof v === 'string' && /^https:\/\/[a-z0-9.-]+\.[a-z]{2,}$/i.test(v.trim().replace(/\/+$/, '')) ? v.trim().replace(/\/+$/, '') : null;
@@ -30,7 +31,7 @@ const RULES = (() => {
     if (typeof b.pageImage === 'string' && /^[\w.-]{2,40}$/.test(b.pageImage)) out.batcave.pageImage = b.pageImage;
     if (pattern(b.pageLinksIgnore)) out.batcave.pageLinksIgnore = b.pageLinksIgnore;
     if (Number.isInteger(b.searchPages) && b.searchPages >= 1 && b.searchPages <= 30) out.batcave.searchPages = b.searchPages;
-    for (const [name, keys] of [['mangadex', ['api', 'site']], ['weebcentral', ['site']], ['leagueofcomicgeeks', ['site']]]) {
+    for (const [name, keys] of [['mangadex', ['api', 'site']], ['weebcentral', ['site']], ['leagueofcomicgeeks', ['site']], ['comicbookreadingorders', ['site']]]) {
       const part = raw[name] && typeof raw[name] === 'object' ? raw[name] : {};
       for (const k of keys) if (site(part[k])) out[name][k] = site(part[k]);
     }
@@ -80,6 +81,7 @@ const SITECHECK = (() => {
     await step('MangaDex', async () => { const d = await mdGet('/manga', { title: 'one piece', limit: 1 }); return d.data && d.data.length ? [true, 'its API works'] : [false, 'its API answered but found nothing']; });
     await step('WeebCentral', async () => { const l = await wcSearch('one piece'); return l.length ? [true, `searching works (${l.length} results)`] : [false, 'searching found nothing']; });
     await step('League of Comic Geeks', async () => { const d = await text(r.leagueofcomicgeeks.site + '/', true); return d.ok || [403, 503].includes(d.code) ? [true, d.ok ? 'up' : 'up; it asks the browser to verify you\u2019re human, which Longbox handles'] : [false, `answered with error ${d.code}`]; });
+    await step('Comic Book Reading Orders', async () => { const d = await text(r.comicbookreadingorders.site + '/', true); return d.ok || [403, 503].includes(d.code) ? [true, 'up'] : [false, `answered with error ${d.code}`]; });
     C.res.push({ name: 'Site rules', ok: true, what: 'from ' + RULES.source() + (r.notice ? '. Notice: ' + r.notice : '') });
     C.busy = false; sheetNow();
   }

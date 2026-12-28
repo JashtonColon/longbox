@@ -29,6 +29,27 @@ def locg_list():
     return page(f'<ul id="comic-list">{lis}</ul>').replace('<head>', '<head><meta property="og:title" content="Titans Together by someone">')
 def locg_comic(i): return page('<a href="/comics/series/111/teen-titans">Series</a> <p>Teen Titans 2003 - 2006</p>')
 
+# comicbookreadingorders.com: the site's own markup, with a small made-up order. One issue has a banner number
+# (#2.NOW is Batcave's #2), one row names its volume, one links to an event, and the event repeats an issue.
+def cb_issue(t, y, kind='', extra=''):
+    sr = f'<span class="sr"> ({kind})</span>' if kind else ''
+    return (f'<li class="issue"><label class="check"><input type="checkbox"><span class="sr">Mark {t} as read</span></label><div class="issue-main">'
+            f'<span class="issue-title">{t}{sr}</span><span class="year">({y})</span>{extra}</div><a class="read-link" href="https://example.com/1">Read</a></li>')
+def cb_page(name, lis, locked=False):
+    nav, tag = '<nav><a href="/guides/">Guides</a></nav>', '<span class="sub"><span class="patreon-tag">Patreon</span></span>' if locked else ''
+    card = '<div class="lockcard locked">Patreon exclusive</div>' if locked else ''
+    return page(f'{nav}<main><h1>{name}{tag}</h1><div id="panel-list"><div class="order-head"{" data-locked" if locked else ""}></div>{card}<ol class="issues">{lis}</ol></div></main>')
+CB = {
+    '/guides/titans-guide/': cb_page('Titans Guide', '<li class="aside note-row"><p>Start at Teen Titans #1</p></li>' + cb_issue('Teen Titans Vol. 3 #1', 2003, extra='<span class="note"> - First appearance</span>')
+        + cb_issue('Teen Titans Vol. 3 #2.NOW', 2003) + '<li class="section"><h2>Part two</h2></li>'
+        + '<li class="evrow"><div class="evcard"><label class="check"><span class="sr">Mark Big Event as read</span></label><div class="ev-main"><span class="lab">Event</span>'
+          '<p class="ev-line">Read <a href="/dc/events/big-event-reading-order/">Big Event</a> here.</p><span class="tip">2 issues &middot; Titans</span></div></div></li>'
+        + cb_issue('Teen Titans Vol. 3 Annual #1', 2006, 'one-shot')),
+    '/dc/events/big-event-reading-order/': cb_page('Big Event Reading Order', cb_issue('Teen Titans Vol. 3 #2.NOW', 2003) + cb_issue('Teen Titans Vol. 3 #3', 2003, 'limited series', '<span class="tag-essential">Essential</span>')),
+    '/dc/characters/robin-reading-order/': cb_page('Robin Reading Order', '', True),
+    '/guides/': page('<nav><a href="/guides/">Guides</a></nav><main><h1>Guides</h1></main>'),
+}
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
@@ -47,6 +68,8 @@ async def main():
                 if '/lists/' in path: return await r.fulfill(status=200, body=locg_list(), content_type='text/html')
                 if path.startswith('/comic/'): return await r.fulfill(status=200, body=locg_comic(path.split('/')[2]), content_type='text/html')
                 return await r.fulfill(status=200, body=page('<a href="/comics/x">home</a>'), content_type='text/html')
+            if u.netloc == 'comicbookreadingorders.com':
+                return await r.fulfill(status=200 if path in CB else 404, body=CB.get(path, 'nope'), content_type='text/html')
             if path in IMAGES: return await r.fulfill(status=200, body=IMAGES[path], content_type='image/png')
             key = unquote(path).replace(' ', '%20')
             if key == '/17720-teen-titans-2003.html': return await r.fulfill(status=200, body=series_page(), content_type='text/html')
@@ -59,6 +82,7 @@ async def main():
             await r.fulfill(status=404, body='nope')
         await site.route('https://batcave.biz/**', route)
         await site.route('https://leagueofcomicgeeks.com/**', route)
+        await site.route('https://comicbookreadingorders.com/**', route)
         await site.goto('about:blank')
         async def done(id, js): await pg.evaluate("([i, j]) => LB.on('site', {req: i, r: j})", [id, js])
         await site.expose_function('__done', done)
@@ -264,9 +288,9 @@ async def main():
         # Check the sites
         await J("act.tab({t:'get'}); act.scr()"); await w(200)
         await J("document.querySelector('[data-act=sitecheck]').click()")
-        ok('Check the sites finishes', await until("!SITECHECK.C.busy && SITECHECK.C.res.length === 5", 90000), await J("SITECHECK.C.res"))
+        ok('Check the sites finishes', await until("!SITECHECK.C.busy && SITECHECK.C.res.length === 6", 90000), await J("SITECHECK.C.res"))
         sres = await J("SITECHECK.C.res.map(x => [x.name, x.ok])")
-        ok('it checks each site', [n for n, _ in sres] == ['Batcave', 'MangaDex', 'WeebCentral', 'League of Comic Geeks', 'Site rules'], sres)
+        ok('it checks each site', [n for n, _ in sres] == ['Batcave', 'MangaDex', 'WeebCentral', 'League of Comic Geeks', 'Comic Book Reading Orders', 'Site rules'], sres)
         ok('Batcave and MangaDex fine here; the fake League of Comic Geeks home page is missing', dict(sres)['Batcave'] and dict(sres)['MangaDex'] and not dict(sres)['League of Comic Geeks'], sres)
         t = await J("$('#sheet').innerText")
         ok('and says which are broken', 'Problems with' in t and 'League of Comic Geeks' in t, t)
@@ -335,6 +359,40 @@ async def main():
         await rescanned()
         rt = await J("(series['Titans Together'] || []).map(b => b.title)")
         ok('list folder shows in list order', rt[:2] == ['0001 - Teen Titans #1', '0002 - Teen Titans #2'], rt)
+
+        # ================= Comic Book Reading Orders =================
+        async def open_list(url, events=False):
+            await J("act.tab({t:'get'}); act.rl()"); await w(200)
+            if bool(await J("!!LISTS.L.events")) != events: await J("document.querySelector('[data-act=rlev]').click()"); await w(200)
+            await pg.fill('#rlq input[name=u]', url); await pg.press('#rlq input[name=u]', 'Enter')
+        await open_list('comicbookreadingorders.com/guides/titans-guide/?x=1#start')
+        ok('order read and matched', await until("stack.at(-1).s === 'rlplan' && !LISTS.L.busy && LISTS.plans()['Titans Guide'] && Object.values(LISTS.plans()['Titans Guide'].groups).every(g => g.status)", 60000), await J("LISTS.L"))
+        plan = await J("LISTS.plans()['Titans Guide']"); gs = plan['groups']
+        ok('issues in the page\u2019s order, without labels or notes', [i['title'] for i in plan['items']] == ['Teen Titans Vol. 3 #1', 'Teen Titans Vol. 3 #2.NOW', 'Teen Titans Vol. 3 Annual #1'], plan['items'])
+        ok('volume kept in the row, searched without it', gs['Teen Titans Vol. 3']['title'] == 'Teen Titans' and gs['Teen Titans Vol. 3']['first_year'] == 2003, gs)
+        ok('#2.NOW found as #2, annual found', gs['Teen Titans Vol. 3']['found'] == [2, 2] and gs['Teen Titans Vol. 3 Annual']['found'] == [1, 1], gs)
+        t = await J("document.getElementById('view').innerText")
+        ok('says which event was left out', 'Not in this list: Big Event (2 issues)' in t and 'Add linked events' in t, t)
+        await shot('f04b-cbro')
+        before = len(calls['grab'])
+        await until("!!document.querySelector('[data-act=rlget]:not([disabled])')", 3000); await J("document.querySelector('[data-act=rlget]').click()"); await w(500)
+        ok('order downloads', await until("!LISTS.L.busy && !SCR.running", 120000))
+        names = [(x['dir'], x['name']) for x in calls['grab'][before:]]
+        ok('numbered in reading order in its own folder', names == [('Titans Guide', '0001 - Teen Titans Vol. 3 #1'), ('Titans Guide', '0002 - Teen Titans Vol. 3 #2.NOW'), ('Titans Guide', '0003 - Teen Titans Vol. 3 Annual #1')], names)
+        ok('a reading order is made from it', await J("ORDERS.list().some(o => o.id === 'list:Titans Guide' && o.items.length === 3)"))
+        await open_list('https://comicbookreadingorders.com/guides/titans-guide/', True)
+        ok('with events: its own list', await until("!LISTS.L.busy && !!LISTS.plans()['Titans Guide (with events)']", 60000), await J("LISTS.L"))
+        got = await J("LISTS.plans()['Titans Guide (with events)'].items.map(i => i.title)")
+        ok('event issues go where the link is, repeats left out', got == ['Teen Titans Vol. 3 #1', 'Teen Titans Vol. 3 #2.NOW', 'Teen Titans Vol. 3 #3', 'Teen Titans Vol. 3 Annual #1'], got)
+        await until("!LISTS.L.busy", 60000)
+        await open_list('https://comicbookreadingorders.com/dc/characters/robin-reading-order/')
+        ok('Patreon-only order: says so', await until("/Patreon supporters/.test(LISTS.L.err || '')", 30000), await J("LISTS.L.err"))
+        await shot('f04c-cbro-locked')
+        await open_list('https://comicbookreadingorders.com/guides/')
+        ok('a page with no order: says so', await until("/no reading order on that page/.test(LISTS.L.err || '')", 30000), await J("LISTS.L.err"))
+        ok('look-alike links refused', await J("[LISTS.cbPath('https://comicbookreadingorders.com.evil.example/x'), LISTS.cbPath('https://evil.example/comicbookreadingorders.com/')].every(x => x === null)"))
+        ok('#1.MU stays a different comic from #1', await J("normNum('1.MU') !== '1' && normNum('34.1') === '34.1' && bcKey('Avengers (2012) Issue #24.NOW')[1] === '24' && bcKey('Avengers (2012) Issue #24')[1] === '24'"))
+        await J("LISTS.L.events = false; delete LISTS.plans()['Titans Guide']; delete LISTS.plans()['Titans Guide (with events)']")
 
         # ================= reading orders =================
         await J("act.tab({t:'library'})"); await w(200)

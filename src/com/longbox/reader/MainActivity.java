@@ -48,6 +48,16 @@ public class MainActivity extends Activity implements Core.Platform {
         s.setAllowContentAccess(false);
         s.setTextZoom(100);
         web.addJavascriptInterface(new Bridge(), "Native");
+        web.setWebChromeClient(new WebChromeClient() {                // "Choose a file" when importing a reading order
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> done, FileChooserParams p) {
+                if (picked != null) picked.onReceiveValue(null);
+                picked = done;
+                // every type: many file apps don't know .json; what's inside is checked instead
+                try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK); }
+                catch (Exception e) { picked = null; return false; }
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
@@ -157,6 +167,15 @@ public class MainActivity extends Activity implements Core.Platform {
         super.onPause();
     }
     /** Tapping the downloads notification brings Longbox back on its Downloads screen. */
+    private static final int PICK = 71;
+    private ValueCallback<Uri[]> picked;                             // waiting for the file picker
+    @Override protected void onActivityResult(int code, int result, Intent i) {
+        super.onActivityResult(code, result, i);
+        if (code != PICK || picked == null) return;
+        picked.onReceiveValue(result == RESULT_OK && i != null && i.getData() != null ? new Uri[]{ i.getData() } : null);
+        picked = null;
+    }
+
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         if (i != null && "downloads".equals(i.getStringExtra("open"))) emit("open", "\"downloads\"");

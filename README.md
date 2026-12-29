@@ -6,7 +6,7 @@ Comic and book reader for Android and Windows. No ads, no account, no tracking.
 - Finds CBZ/CBR/CBT anywhere on the phone. PDF, EPUB and ZIP only in chosen folders and in `Comics`.
 - Home shows the page you stopped on, next in series, unread and favorites. Ratings are 1 to 5 stars.
 - Reader: tap or swipe, pinch to zoom, left to right, right to left (manga) or scrolling. Two pages side by side when the phone is sideways or on a tablet. At the end, one more page turn opens the next issue (or the next book in a reading order).
-- Library: search, filters, a series per folder (a folder with several titles lists each title in order), mark a whole series read or unread, reading orders across series, and a storage view.
+- Library: search, filters, a series per folder (a folder with several titles lists each title in order), mark a whole series read or unread, reading orders across series (make one, or import a `.json` file), and a storage view.
 - Comic details: the writer, artist, publisher, year and summary from a comic's ComicInfo.xml show on its info card.
 - Get comics: Digital Comic Museum, Comic Book Plus, two Internet Archive picks, any OPDS server, and the Comic Scraper PC app's shared library ("Download all" saves into series folders).
 - Comic Scraper (in Get comics): search Batcave, MangaDex and WeebCentral, or paste a series or chapter link, then download issues, trades (TPBs, each one file even when the site splits it into parts) or chapters into `Comics/<series>`. Each comic gets a ComicInfo.xml. Choose a number range or every one; comics already in the folder are skipped. When Batcave shows a "verify you are human" check, its page comes to the front so you can tap it.
@@ -63,3 +63,14 @@ That makes a test phone (`devtest/make_comics.py`), starts `devtest/DevServer.ja
 - `GrabTest.java`: saving comics from a local web server.
 
 Needs Playwright with Chromium, cairocffi (pip), rar and poppler-utils (apt).
+
+## Reading order files
+
+Library → Reading orders → Import reading order takes a `.json` file, or its text pasted in:
+
+```json
+{ "name": "Batman: The Long Halloween",
+  "issues": [ { "series": "Batman: The Long Halloween", "year": 1996, "number": "1" }, "Batman: The Long Halloween (1996) #2" ] }
+```
+
+`year` is the year the series began, and can be left out. Longbox matches each issue to the books you already have and marks the missing ones; nothing is downloaded. Missing issues fill in by themselves when you add them.

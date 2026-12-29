@@ -419,6 +419,30 @@ async def main():
         ok('turning the page again opens it', await J("R && R.b.id") == rs[0] and await J("R.order") == oid)
         await J("leave()"); await w(300)
 
+        # ================= import a reading order (JSON) =================
+        await J("act.back ? act.tab({t:'library'}) : 0"); await J("act.orders()"); await w(200)
+        nd = len(await J("window.__dl"))
+        js = {'name': 'Night Shift', 'issues': [{'series': 'Red Static', 'number': 1}, 'Harbor Lights #2', {'series': 'Nobody Has This', 'year': 1996, 'number': '1'}, {'series': 'The Harbor Lights', 'number': '1'}]}
+        await J("document.querySelector('[data-act=ordimport]').click()"); await w(300); await shot('f06b-import')
+        await pg.fill('#ordpaste textarea', '{oops'); await pg.click('#ordpaste button'); await w(150)
+        ok('bad JSON is explained and the sheet stays', 'JSON' in await J("$('.ord-err').textContent") and await J("sheet.classList.contains('open')"))
+        await pg.set_input_files('#ordfile', {'name': 'x.json', 'mimeType': 'application/json', 'buffer': json.dumps(js).encode()}); await w(400)
+        im = await J("ORDERS.list().find(o => o.id === 'json:Night Shift').items.map(k => (ORDERS.find(k) || {}).id || null)")
+        ok('import finds the comics you have, in order', im == [rs[0], hl[1], None, hl[0]], im)
+        t = await J("document.getElementById('view').innerText")
+        ok('and shows the missing one', 'You have 3 of 4' in t and 'Nobody Has This (1996) #1' in t and 'Not on this phone' in t, t); await shot('f06c-imported')
+        ok('next skips the missing one', await J(f"ORDERS.next('json:Night Shift', byId['{hl[1]}']).id") == hl[0])
+        await J("act.back ? act.back({}) : pop()"); await w(100); await J("act.ordimport()"); await w(200)
+        await pg.fill('#ordpaste textarea', '```json\n' + json.dumps(js) + '\n```'); await pg.click('#ordpaste button'); await w(300)
+        ok('importing it again updates it', await J("ORDERS.list().filter(o => o.name === 'Night Shift').length") == 1)
+        ok('importing downloads nothing', len(await J("window.__dl")) == nd)
+        real = await J('''() => { const keep = books, B = (id, dir, name) => ({ id, dir, name, title: name, no: null });
+          books = [B('a', '/c/Batman (2016)', 'Batman (2016) #001.cbz'), B('b', '/c/Batman (2011)', 'Batman (2011) #001.cbz'), B('c', '/c/Batman (2011)/Trades', 'Batman Vol 2.cbz'), B('d', '/c/Batman (2011)/Annuals', 'Batman Annual #001.cbz'),
+            B('e', '/c/Batman/Long Halloween', 'LongHalloween_003.cbr'), B('f', '/c/Saga', '004.cbz'), B('g', '/c/x', 'Avengers 034 (2014).cbz'), B('h', '/c/x', 'Batman - Year One.cbz'), B('i', '/c/Some List', '0007 - Hulk #1.MU.cbz'), B('j', '/c/Fate', 'Fate-stay night #1.cbz')];
+          const r = ['Batman (2011) #1', 'Batman (2016) #1', 'Batman (1940) #1', 'Batman (2011) #2', 'Batman Annual (2012) #1', 'Batman: The Long Halloween (1996) #3', 'Saga (2012) #4', 'Avengers (2012) #34.NOW', 'Batman: Year One', 'Hulk #1.MU', 'Hulk #1', 'Fate\u2215stay night #1'].map(k => (ORDERS.find('?/' + k) || {}).id || '-').join('');
+          books = keep; return r; }''')
+        ok('volumes, trades, annuals and file names told apart', real == 'ba--defghi-j', real)
+
         # ================= next issue in a series =================
         await J(f"read('{hl[0]}')"); await until("R && R.n > 0", 10000)
         await J("R.i = R.n - 1; show()"); await w(200); await J("turn(1)"); await w(300)

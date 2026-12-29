@@ -55,12 +55,14 @@ const LISTS = (() => {
       else if (start > first) s -= 0.01;               // began the year after: possible, but one from the same year is likelier
       else if (first > start) s -= Math.min(0.001 * (first - start), 0.05);
       // "Vol. 4" is a later volume: not a series that started decades before its issues (The Avengers 1963 for Avengers Vol. 4 in 2012)
-      if (volOf(name) >= 2 && first - start > 6) { s -= 0.15; c.oldVol = true; }
+      if (volOfG(g) >= 2 && first - start > 6) { s -= 0.15; c.oldVol = true; }
     }
     return Math.round(s * 1000) / 1000;
   }
   /** "Avengers Vol. 4" -> 4 (League of Comic Geeks numbers volumes; Batcave goes by start year), else 0. */
   const volOf = n => { const m = String(n).match(/\bvol(?:ume)?\.?\s*(\d+)\b/i); return m ? +m[1] : 0; };
+  /** The volume from the series' search name or, as a list keeps it, its shown name (title "Avengers", name "Avengers Vol. 4"). */
+  const volOfG = g => Math.max(volOf(gtitle(g)), volOf(g.name || ''));
   const noVol = n => String(n).replace(/\s*\bvol(?:ume)?\.?\s*\d+\b/i, '').replace(/\s+/g, ' ').trim();
   function queries(g) {
     const name = gtitle(g), clean = name.replace(/&/g, ' and ').replace(/\./g, '').replace(/[^\w\s'-]/g, ' ').replace(/\s+/g, ' ').trim(), year = g.first_year || g.year;
@@ -68,7 +70,7 @@ const LISTS = (() => {
     // Batcave's search knows nothing of "Vol. 4" and finds series by start year: try the bare name with the
     // list's year and the three before it ("Avengers 2010" finds Avengers (2010), Vol. 4's issues are from 2012)
     let must = 0;
-    if (volOf(name) >= 2) { const b = noVol(name); qs.unshift(...(year ? [0, 1, 2, 3].map(k => `${b} ${year - k}`) : []), b); must = year ? 5 : 1; }
+    if (volOfG(g) >= 2) { const b = noVol(name); qs.unshift(...(year ? [0, 1, 2, 3].map(k => `${b} ${year - k}`) : []), b); must = year ? 5 : 1; }
     // Batcave's search only matches the spelling it uses: "Captain Marvel and the Carol Corps" finds
     // nothing, "Captain Marvel & the Carol Corps" finds it. Try "&", "and" and neither.
     if (/&|\band\b/i.test(name)) qs.push(name.replace(/\band\b/gi, '&'), name.replace(/&/g, 'and'), clean.replace(/\band\b/gi, ' ').replace(/\s+/g, ' ').trim());

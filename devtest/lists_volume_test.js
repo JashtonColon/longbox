@@ -16,7 +16,9 @@ const { LISTS } = ctx;
 let ok = 0, k = 0; const check = (t, c) => { k++; console.log((c ? 'PASS ' : 'FAIL ') + t); ok += !!c; };
 (async () => {
   const nums = ['24.1', '25', '26', '27', '28', '29', '30'];
-  const g = { name: 'Avengers Vol. 4', title: 'Avengers Vol. 4', count: 7, first_year: 2012, include: true, status: '' };
+  // as a saved list really has it: searched as "Avengers", shown as "Avengers Vol. 4", and already (wrongly) matched
+  const g = { name: 'Avengers Vol. 4', title: 'Avengers', count: 7, first_year: 2012, last_year: 2012, include: true, status: 'matched', found: [6, 7],
+    match: { title: 'The Avengers (1963-2012)', name: 'The Avengers', year: 1963, url: 'a63' } };
   const p = { name: 'L', items: nums.map((x, i) => ({ pos: i + 1, series: g.name, num: x, title: `Avengers Vol. 4 #${x}`, date: '1000' })), groups: { [g.name]: g } };
   LISTS.plans()[p.name] = p;
   check('searches the bare name with earlier years', LISTS.queries(g).slice(0, 5).join('|') === 'Avengers 2012|Avengers 2011|Avengers 2010|Avengers 2009|Avengers');

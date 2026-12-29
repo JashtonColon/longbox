@@ -54,12 +54,21 @@ const LISTS = (() => {
       else if (end && end !== 9999 && last > end + 1) { s -= 0.3; c.fits = false; }
       else if (start > first) s -= 0.01;               // began the year after: possible, but one from the same year is likelier
       else if (first > start) s -= Math.min(0.001 * (first - start), 0.05);
+      // "Vol. 4" is a later volume: not a series that started decades before its issues (The Avengers 1963 for Avengers Vol. 4 in 2012)
+      if (volOf(name) >= 2 && first - start > 6) { s -= 0.15; c.oldVol = true; }
     }
     return Math.round(s * 1000) / 1000;
   }
+  /** "Avengers Vol. 4" -> 4 (League of Comic Geeks numbers volumes; Batcave goes by start year), else 0. */
+  const volOf = n => { const m = String(n).match(/\bvol(?:ume)?\.?\s*(\d+)\b/i); return m ? +m[1] : 0; };
+  const noVol = n => String(n).replace(/\s*\bvol(?:ume)?\.?\s*\d+\b/i, '').replace(/\s+/g, ' ').trim();
   function queries(g) {
     const name = gtitle(g), clean = name.replace(/&/g, ' and ').replace(/\./g, '').replace(/[^\w\s'-]/g, ' ').replace(/\s+/g, ' ').trim(), year = g.first_year || g.year;
     const qs = [year ? `${name} ${year}` : name, name, clean, clean.replace(/^the\s+/i, '')];
+    // Batcave's search knows nothing of "Vol. 4" and finds series by start year: try the bare name with the
+    // list's year and the three before it ("Avengers 2010" finds Avengers (2010), Vol. 4's issues are from 2012)
+    let must = 0;
+    if (volOf(name) >= 2) { const b = noVol(name); qs.unshift(...(year ? [0, 1, 2, 3].map(k => `${b} ${year - k}`) : []), b); must = year ? 5 : 1; }
     // Batcave's search only matches the spelling it uses: "Captain Marvel and the Carol Corps" finds
     // nothing, "Captain Marvel & the Carol Corps" finds it. Try "&", "and" and neither.
     if (/&|\band\b/i.test(name)) qs.push(name.replace(/\band\b/gi, '&'), name.replace(/&/g, 'and'), clean.replace(/\band\b/gi, ' ').replace(/\s+/g, ' ').trim());
@@ -68,6 +77,7 @@ const LISTS = (() => {
     if (name.includes(':')) { const sub = name.split(':').slice(1).join(':').trim(); if (sub.split(/\s+/).length >= 2) qs.push(sub); qs.push(name.split(':')[0].trim()); }
     if (name.includes(',')) { const after = name.split(',').slice(1).join(',').trim(); qs.push(year ? `${after} ${year}` : after, after); }
     const out = []; for (const q of qs) if (q && !out.some(o => o.toLowerCase() === q.toLowerCase())) out.push(q);
+    out.must = must;                 // searches to run even once a match looks sure
     return out;
   }
   const confident = cs => { if (!cs.length) return false; const best = cs.reduce((a, b) => b.score > a.score ? b : a);
@@ -319,9 +329,10 @@ const LISTS = (() => {
   /* ---- finding each series on Batcave ---- */
   async function match(g) {
     const seen = new Set(), cs = [];
-    for (const q of queries(g)) {
+    const qs = queries(g);
+    for (const [i, q] of qs.entries()) {
       for (const c of await bcSearch(q, 1)) if (!seen.has(c.url)) { seen.add(c.url); const x = cand(c); x.score = scoreCand(g, x); cs.push(x); }
-      if (confident(cs)) break;
+      if (i + 1 >= (qs.must || 0) && confident(cs)) break;
     }
     cs.sort((a, b) => b.score - a.score); g.candidates = cs.slice(0, 12);
     const best = cs[0], pick = c => ({ title: c.title, name: c.name, year: c.year, url: c.url });
@@ -402,7 +413,7 @@ const LISTS = (() => {
         if (!out) { if (!['matched', 'confirmed'].includes(g.status)) g.status = 'upcoming'; g.found = [0, 0]; continue; }
         if (g.status === 'upcoming') g.status = '';
         say(`Finding ${g.name} on Batcave (${i + 1} of ${todo.length})`);
-        try { if (redo || !['matched', 'confirmed'].includes(g.status)) await match(g); if (g.match || (g.candidates || []).length) await verify(p, g); }
+        try { if (redo || !['matched', 'confirmed'].includes(g.status) || (g.status === 'matched' && g.found && g.found[0] < g.found[1])) await match(g); if (g.match || (g.candidates || []).length) await verify(p, g); }
         catch (e) { if (g.status !== 'confirmed') g.status = 'not found'; g.why = errText(e); }
         save(); paint();
       }
@@ -534,5 +545,5 @@ const LISTS = (() => {
       g.match = { title: u, name: g.name, year: null, url: BCU + '/' + m[0] }; g.status = 'confirmed'; g.include = true; g.found = null; save(); close(); render(true);
       bcSeriesLinks(g.match.url).then(r => { g.match.title = r.title || g.match.title; return verify(p, g); }).then(() => { save(); paint(); }).catch(() => {}); }
   }, true);
-  return { plans: () => plans, L, lookup, verify, download, tradesOnly, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
+  return { plans: () => plans, L, lookup, verify, download, tradesOnly, match, findAll, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
 })();

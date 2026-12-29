@@ -15,6 +15,45 @@ public class Grab {
     /** Gets one image; returns null if it couldn't. referer is the reader page it came from. */
     public interface Fetcher { byte[] get(String url, String referer) throws IOException; }
     public interface Progress { void at(int done, int total); }
+    /** Shrinks a picture to about 240 pixels wide: {width, height, grey levels 0-255...}, or null.
+        The phone does it with Android's decoder; there's none here, so this file stays plain Java. */
+    public interface Shrink { int[] grey(byte[] picture); }
+
+    /* Pages some uploads add that aren't part of the comic (same list and rules as Comic Scraper's
+       scraper.py): a 12x16 grid of grey levels of a shrunk copy. A page with the same shape after
+       evening out brightness and contrast is left out. Only the first page and the last two are
+       checked, and never in a comic of fewer than 5 pages. */
+    static final String[] AD_NAMES = { "Newcomic.org" };
+    static final double[][] AD_GRIDS = { { 168,168,168,168,168,168,168,168,168,168,168,168,182,158,170,157,158,158,167,166,160,168,158,178,220,219,185,188,190,191,186,204,196,191,217,219,242,242,233,229,229,229,229,229,230,219,241,242,254,254,254,254,254,254,254,254,254,254,254,254,142,148,165,163,153,160,169,150,157,158,135,145,46,84,67,101,115,86,117,71,95,74,75,74,83,89,55,81,80,102,102,65,76,65,53,57,39,57,54,115,99,68,88,84,125,101,73,80,209,205,197,203,211,221,214,214,214,213,213,223,161,111,157,186,189,146,177,159,171,186,187,171,96,96,111,134,132,91,112,86,96,86,78,110,79,92,120,109,81,91,73,91,100,71,81,148,55,61,78,61,79,63,67,61,99,63,76,79,59,66,65,88,63,66,62,62,87,111,87,101,54,79,92,140,79,82,39,60,82,97,177,127 } };
+    static final double AD_LIMIT = 0.35;      // copies of the page score under 0.15, real pages over 0.7
+
+    /** The 12x16 grid of a shrunk picture ({width, height, grey...}). */
+    static double[] grid(int[] g) {
+        int w = g[0], h = g[1]; double[] out = new double[192];
+        for (int gy = 0; gy < 16; gy++) for (int gx = 0; gx < 12; gx++) {
+            int x0 = gx * w / 12, x1 = Math.max((gx + 1) * w / 12, x0 + 1), y0 = gy * h / 16, y1 = Math.max((gy + 1) * h / 16, y0 + 1);
+            double sum = 0; int n = 0;
+            for (int y = y0; y < y1 && y < h; y++) for (int x = x0; x < x1 && x < w; x++) { sum += g[2 + y * w + x]; n++; }
+            out[gy * 12 + gx] = n > 0 ? sum / n : 0;
+        }
+        return out;
+    }
+    static double[] evened(double[] v) {
+        double m = 0, sd = 0; for (double x : v) m += x; m /= v.length;
+        for (double x : v) sd += (x - m) * (x - m); sd = Math.sqrt(sd / v.length); if (sd == 0) sd = 1;
+        double[] o = new double[v.length]; for (int i = 0; i < v.length; i++) o[i] = (v[i] - m) / sd; return o;
+    }
+    /** Which ad a shrunk picture is, or null. */
+    public static String ad(int[] grey) {
+        if (grey == null || grey.length < 3 || grey[0] < 12 || grey[1] < 16 || grey.length < 2 + grey[0] * grey[1]) return null;
+        double[] mine = evened(grid(grey));
+        for (int a = 0; a < AD_GRIDS.length; a++) {
+            double[] ref = evened(AD_GRIDS[a]); double d = 0;
+            for (int i = 0; i < ref.length; i++) d += Math.abs(mine[i] - ref[i]);
+            if (d / ref.length < AD_LIMIT) return AD_NAMES[a];
+        }
+        return null;
+    }
 
     static final int WORKERS = 6, TRIES = 3;
 
@@ -52,6 +91,13 @@ public class Grab {
     /** As above, with the comic's details (a ComicInfo.xml, the format comic apps read) saved inside. */
     public static File run(String dirName, String name, final String[] urls, final String[] refs, File comics,
                            final Fetcher f, final Progress p, int[] missing, String comicInfo) throws Exception {
+        return run(dirName, name, urls, refs, comics, f, p, missing, comicInfo, null, null);
+    }
+
+    /** As above, leaving out ad pages (see AD_GRIDS) with shrink; what was left out goes in dropped. */
+    public static File run(String dirName, String name, final String[] urls, final String[] refs, File comics,
+                           final Fetcher f, final Progress p, int[] missing, String comicInfo,
+                           Shrink shrink, List<String> dropped) throws Exception {
         dirName = dirName == null ? "" : dirName.trim();
         File dir = dirName.length() > 0 ? new File(comics, Core.safeName(dirName)) : comics;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Couldn't make the folder " + dir.getName() + ".");
@@ -82,6 +128,17 @@ public class Grab {
         for (byte[] b : got) if (b != null) have++;
         if (have == 0) throw new IOException("None of the " + n + " pages would download" + (why[0] != null ? " (" + why[0] + ")" : "") + ".");
         if (missing != null) missing[0] = n - have;
+        if (shrink != null && have >= 5) {
+            List<Integer> real = new ArrayList<Integer>();
+            for (int i = 0; i < n; i++) if (got[i] != null) real.add(i);
+            int[] check = { real.get(0), real.get(real.size() - 2), real.get(real.size() - 1) };
+            for (int k : check) {
+                if (got[k] == null) continue;
+                String which = null;
+                try { which = ad(shrink.grey(got[k])); } catch (Throwable e) { /* can't tell: keep it */ }
+                if (which != null) { got[k] = null; have--; if (dropped != null) dropped.add("page " + (k + 1) + " (the " + which + " ad)"); }
+            }
+        }
         File part = new File(dir, "." + out.getName() + ".part");
         int width = Math.max(3, String.valueOf(have).length());
         ZipOutputStream z = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(part)));

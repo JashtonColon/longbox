@@ -177,3 +177,17 @@ body:has(#dlbar:not([hidden])) #toast{bottom:calc(var(--navh) + 82px)}
 .chks{display:grid;gap:2px;border-top:1px solid var(--line)}.chk{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}.chk svg{flex:none;width:22px;height:22px;margin-top:1px;color:var(--blue)}.chk.bad svg{color:var(--red,#c62828)}.chk b{display:block;font-size:16px}.chk small{display:block;font-size:14px}
 .ord-file{position:relative;overflow:hidden;cursor:pointer}.ord-file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}.ord-file:focus-within{outline:3px solid currentColor;outline-offset:2px}
 #ordpaste{margin-top:14px}#ordpaste textarea{display:block;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:14px;background:var(--board);padding:12px 14px;color:inherit;font:14px/1.45 monospace;resize:vertical}.ord-err{margin:8px 0;min-height:1.4em}
+/* reading list: what needs a look (beside the list when there's room, a fold-out above it on a phone) */
+.rl-cols{display:flex;flex-direction:column}.rl-main{min-width:0}
+.rl-side{margin:0 var(--pad) 14px;background:var(--board);border-radius:18px;padding:4px 16px 10px}
+.rl-side summary{display:flex;align-items:center;gap:12px;min-height:56px;cursor:pointer;list-style:none}.rl-side summary::-webkit-details-marker{display:none}
+.rl-side summary svg{width:22px;height:22px;flex:none}.rl-side summary span{display:flex;flex-direction:column}.rl-side summary small{color:var(--soft);font-size:13px}
+.rl-prob{display:block;width:100%;text-align:left;padding:11px 0;border-top:1px solid var(--line);color:inherit;background:none;font:inherit}
+button.rl-prob{cursor:pointer}button.rl-prob:hover b{text-decoration:underline}
+.rl-prob b{display:block}.rl-prob small{display:block;font-size:13px;margin-top:2px}.rl-prob .bad{color:var(--red)}.rl-prob .warn{color:var(--soft)}
+.rl-prob ul{margin:6px 0 0;padding:0 0 0 18px;font-size:13px;color:var(--soft)}.rl-prob li{margin:1px 0}.rl-prob li.more{list-style:none;margin-left:-18px;font-style:italic}
+.rl-tip{font-size:13px;margin:8px 0 0}
+@media(min-width:1100px){.rl-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);align-items:start}
+ .rl-side{order:2;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto;margin:0 var(--pad) 0 8px}.rl-side summary{cursor:default;pointer-events:none}}
+.rl-side summary>span{flex:1}.rl-side summary svg:last-child{width:20px;height:20px;transition:transform .2s}.rl-side[open] summary svg:last-child{transform:rotate(180deg)}
+@media(min-width:1100px){.rl-side summary svg:last-child{display:none}}

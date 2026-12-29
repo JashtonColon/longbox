@@ -5,7 +5,7 @@
    One window holds four pages: the title strip, Comic Scraper's site browser (hidden behind the app),
    Longbox itself, and the bar shown under a site that asks "verify you are human". Longbox's own page
    never loads anything from the internet: what sites send back reaches it only as text. */
-const { app, BrowserWindow, WebContentsView, ipcMain, protocol, session, nativeTheme, dialog, shell, clipboard, powerSaveBlocker, Notification, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, protocol, session, nativeTheme, dialog, shell, clipboard, powerSaveBlocker, Notification, Menu, safeStorage, nativeImage } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), { Readable } = require('stream');
 const C = require('./lib/core'), grab = require('./lib/grab'), web = require('./lib/net'), assets = require('./lib/assets');
 const { Helper } = require('./lib/helper'), { Watch } = require('./lib/watch'), { Sync } = require('./lib/sync'), { Updater, PAGE } = require('./lib/updater');
@@ -193,14 +193,21 @@ async function anyWay(url, referer) {                             // the way tha
   throw last;
 }
 const grabs = { busy: 0, list: [] };
+/** A picture shrunk to 240 pixels wide as [width, height, grey levels...], for grab's ad check. */
+function shrunkGrey(b) {
+  const img = nativeImage.createFromBuffer(Buffer.from(b)); if (img.isEmpty()) return null;
+  const s = img.resize({ width: 240, quality: 'good' }), { width: w, height: h } = s.getSize(), px = s.toBitmap(), out = [w, h];
+  for (let i = 0; i < w * h; i++) out.push((px[i * 4 + 2] * 299 + px[i * 4 + 1] * 587 + px[i * 4] * 114) / 1000);   // BGRA
+  return out;
+}
 function nextGrab() {
   if (grabs.busy >= 2 || !grabs.list.length) return; grabs.busy++;
   const [req, json] = grabs.list.shift(); let last = 0;
   (async () => {
     const j = JSON.parse(json), refs = j.pages.map((_, i) => (j.refs ? j.refs[i] : j.ref) || '');
     const r = await grab.run({ dir: j.dir || '', name: String(j.name), pages: j.pages, refs, info: j.info }, comicsDir(), j.browser === false ? (u, f) => picture(u, f, 0, false) : anyWay,
-      (done, total) => { if (Date.now() - last > 300 || done === total) { last = Date.now(); emit('sprogress', { req, done, total }); } });
-    emit('sdone', { req, file: path.basename(r.file), path: C.fwd(r.file), bytes: fs.statSync(r.file).size, missing: r.missing });
+      (done, total) => { if (Date.now() - last > 300 || done === total) { last = Date.now(); emit('sprogress', { req, done, total }); } }, shrunkGrey);
+    emit('sdone', { req, file: path.basename(r.file), path: C.fwd(r.file), bytes: fs.statSync(r.file).size, missing: r.missing, dropped: (r.dropped || []).join(', ') });
   })().catch(e => emit('sfail', { req, why: web.why(e) })).finally(() => { grabs.busy--; nextGrab(); });
 }
 

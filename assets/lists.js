@@ -60,6 +60,9 @@ const LISTS = (() => {
   function queries(g) {
     const name = gtitle(g), clean = name.replace(/&/g, ' and ').replace(/\./g, '').replace(/[^\w\s'-]/g, ' ').replace(/\s+/g, ' ').trim(), year = g.first_year || g.year;
     const qs = [year ? `${name} ${year}` : name, name, clean, clean.replace(/^the\s+/i, '')];
+    // Batcave's search only matches the spelling it uses: "Captain Marvel and the Carol Corps" finds
+    // nothing, "Captain Marvel & the Carol Corps" finds it. Try "&", "and" and neither.
+    if (/&|\band\b/i.test(name)) qs.push(name.replace(/\band\b/gi, '&'), name.replace(/&/g, 'and'), clean.replace(/\band\b/gi, ' ').replace(/\s+/g, ' ').trim());
     if (g.annual) qs.push(baseName(name), baseName(clean).replace(/^the\s+/i, ''));
     if (/micro-?\s?series/i.test(clean)) for (const sp of ['Micro-Series', 'Microseries', 'Micro Series']) qs.push(clean.replace(/micro-?\s?series/i, sp));
     if (name.includes(':')) { const sub = name.split(':').slice(1).join(':').trim(); if (sub.split(/\s+/).length >= 2) qs.push(sub); qs.push(name.split(':')[0].trim()); }
@@ -357,10 +360,17 @@ const LISTS = (() => {
         if (g.extra.length >= 3) break;
       }
       if (g.extra.length) { const still = its.filter(it => !lookupAll(it, g, main, extras)); g.found = [its.length - still.length, its.length]; g.missing = still.map(it => it.title).slice(0, 50); }
+      if (g.extra.length && !best.have) {     // nothing on the main series: point straight at the older one
+        const [first, ...rest] = g.extra, c = (g.candidates || []).find(x => x.url === first.url) || first;
+        g.match = pick(c); g.extra = rest;
+        const m2 = await bcList(first.url), x2 = []; for (const r of rest) x2.push(await bcList(r.url));
+        const still = its.filter(it => !lookupAll(it, g, m2, x2)); g.found = [its.length - still.length, its.length]; g.missing = still.map(it => it.title).slice(0, 50);
+        if (g.status !== 'confirmed') g.status = 'check';
+      }
     }
     if (!g.found[0]) { g.extra = []; if (g.status !== 'confirmed') g.status = 'not found'; return; }
     if (g.status === 'not found') g.status = 'check';
-    const c = (g.candidates || []).find(x => x.url === best.o.url) || {}, close = g.first_year && c.year && Math.abs(c.year - g.first_year) <= 1;
+    const c = (g.candidates || []).find(x => x.url === (g.match || best.o).url) || {}, close = g.first_year && c.year && Math.abs(c.year - g.first_year) <= 1;
     if (g.status === 'check' && g.found[0] === g.found[1] && ((c.title_score || 0) >= 0.96 || ((c.title_score || 0) >= 0.85 && close))) g.status = 'matched';
   }
   async function findAll(p, redo) {
@@ -424,6 +434,30 @@ const LISTS = (() => {
     const ev = (p.events || []).filter(e => !e.added); if (!ev.length) return '';
     return `<p class="soft" style="padding:0 var(--pad) 10px">Not in this list: ${esc(ev.map(e => e.title + (e.count ? ` (${e.count} issues)` : '')).join(', '))}. ${(p.events.length > ev.length || / \(with events\)$/.test(p.name)) ? 'Longbox couldn\u2019t read them.' : 'To add them in their place, turn on Add linked events and open the link again.'}</p>`;
   }
+  /** Everything on a list that needs a look: series not found, series missing some issues,
+      matches worth checking, and issues a download couldn't find. Beside the list on a wide
+      screen, a fold-out above it on a phone. Tap one to fix it. */
+  function problems(p) {
+    const name = p.name, MAX = window.innerWidth >= 1100 ? 12 : 6, list = xs => xs.length ? `<ul>${xs.slice(0, MAX).map(t => `<li>${esc(t)}</li>`).join('')}${xs.length > MAX ? `<li class="more">and ${xs.length - MAX} more</li>` : ''}</ul>` : '';
+    const entry = (g, kind, why, missing) => `<button class="rl-prob" data-act="rlgroup" data-n="${esc(name)}" data-g="${esc(g.name)}"><b>${esc(g.name)}</b><small class="${kind}">${esc(why)}</small>${list(missing || [])}</button>`;
+    const inc = Object.values(p.groups).filter(g => g.include), out = [], counts = { bad: 0, part: 0, check: 0 };
+    for (const g of inc) {
+      const [have, need] = g.found || [];
+      const missing = (g.missing || []).slice();
+      if (g.status === 'not found') { counts.bad++; out.push([0, entry(g, 'bad', g.why ? `Not found: ${g.why}` : `Not found on Batcave \u00b7 none of its ${need || g.count} issue${(need || g.count) === 1 ? '' : 's'}`)]); }
+      else if (need && have < need) { counts.part++; out.push([1, entry(g, 'bad', `${need - have} of ${need} missing${g.match ? ' from ' + g.match.title : ''}`, missing)]); }
+      else if (g.status === 'check') { counts.check++; out.push([2, entry(g, 'warn', `Probably right: check it${g.match ? ' \u00b7 ' + g.match.title : ''}`)]); }
+    }
+    const dl = p.missing || [];
+    const total = out.length + (dl.length ? 1 : 0);
+    const bits = [counts.bad && `${counts.bad} not found`, counts.part && `${counts.part} missing some issues`, counts.check && `${counts.check} to check`, dl.length && `${dl.length} didn\u2019t download`].filter(Boolean).join(' \u00b7 ');
+    const wide = window.innerWidth >= 1100, opened = wide || L.sideOpen;
+    return `<details class="rl-side" id="rlside" ${opened ? 'open' : ''}><summary>${ic(total ? 'info' : 'ok')}<span><b>${total ? 'Needs a look' : 'Nothing needs a look'}</b>${bits ? `<small>${esc(bits)}</small>` : ''}</span>${ic('down')}</summary>
+      ${dl.length ? `<div class="rl-prob"><b>Not on Batcave when downloading</b><small class="bad">${dl.length} issue${dl.length === 1 ? '' : 's'}</small>${list(dl)}</div>` : ''}
+      ${out.sort((a, b) => a[0] - b[0]).map(x => x[1]).join('')}
+      ${total ? '<p class="soft rl-tip">Tap a series to pick another Batcave series or paste its page.</p>' : `<p class="soft rl-tip">${inc.some(g => !g.status) ? 'Some series haven\u2019t been searched yet.' : 'Every series was found.'}</p>`}</details>`;
+  }
+  document.addEventListener('toggle', e => { if (e.target.id === 'rlside') L.sideOpen = e.target.open; }, true);
   screens.rlplan = name => {
     const p = plans[name]; if (!p) return title('Reading lists', 1) + '<p class="empty soft">This list was removed.</p>';
     const gs = Object.values(p.groups), inc = gs.filter(g => g.include), out = p.items.filter(it => p.groups[it.series] && p.groups[it.series].include && isOut(it)).length;
@@ -431,8 +465,8 @@ const LISTS = (() => {
     const sum = Object.entries(counts).map(([k, n]) => `${n} ${(ST[k] || ST[''])[1].toLowerCase()}`).join(' \u00b7 ');
     return title(p.name, 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${p.items.length} issues, ${gs.length} series${sum ? ' \u00b7 ' + esc(sum) : ''}</p>
       <div class="btns" style="padding:0 var(--pad) 12px">${L.busy ? `<button class="btn" data-act="rlstop">Stop</button>` : `<button class="btn" data-act="rlfind" data-n="${esc(name)}">${inc.some(g => g.status) ? 'Find again' : 'Find on Batcave'}</button><button class="btn hot" data-act="rlget" data-n="${esc(name)}" ${inc.some(g => g.match) ? '' : 'disabled'}>Download ${out} issue${out === 1 ? '' : 's'}</button>`}</div>
-      ${L.note ? `<p class="soft scr-note">${esc(L.note)}</p>` : ''}${(p.missing || []).length ? `<p class="soft scr-bad">${p.missing.length} not found on Batcave: ${esc(p.missing.slice(0, 6).join(', '))}${p.missing.length > 6 ? '\u2026' : ''}</p>` : ''}${leftOut(p)}${queueLine()}
-      <div>${gs.map(g => { const [i, t] = ST[g.status || ''] || ST['']; return row(g.include ? i : 'x', g.name, [g.include ? t : 'Skipped', g.found && g.found[1] ? `${g.found[0]} of ${g.found[1]} issue${g.found[1] === 1 ? '' : 's'}` : `${g.count} issue${g.count === 1 ? '' : 's'}`, g.match ? '\u2192 ' + g.match.title : ''].filter(Boolean).join(' \u00b7 '), `data-act="rlgroup" data-n="${esc(name)}" data-g="${esc(g.name)}"`); }).join('')}</div>
+      ${L.note ? `<p class="soft scr-note">${esc(L.note)}</p>` : ''}${leftOut(p)}${queueLine()}
+      <div class="rl-cols">${problems(p)}<div class="rl-main">${gs.map(g => { const [i, t] = ST[g.status || ''] || ST['']; return row(g.include ? i : 'x', g.name, [g.include ? t : 'Skipped', g.found && g.found[1] ? `${g.found[0]} of ${g.found[1]} issue${g.found[1] === 1 ? '' : 's'}` : `${g.count} issue${g.count === 1 ? '' : 's'}`, g.match ? '\u2192 ' + g.match.title : ''].filter(Boolean).join(' \u00b7 '), `data-act="rlgroup" data-n="${esc(name)}" data-g="${esc(g.name)}"`); }).join('')}</div></div>
       <div class="btns" style="padding:16px var(--pad)"><button class="btn quiet" data-act="rldrop" data-n="${esc(name)}">Remove this list</button></div>`;
   };
   function groupSheet(p, g) {

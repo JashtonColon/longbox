@@ -714,7 +714,7 @@ LB.on = (n, d) => {
     delete SG[d.req];
     for (const q of SCR.queue) if (q.x === g.x) q.at = Date.now();
     if (n === 'sdone') { g.x.st = 'done'; BGN.saved++; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing';
-      dbg('save', `Saved ${d.path || d.file}${d.bytes ? ` (${(d.bytes / 1048576).toFixed(1)} MB)` : ''}${d.missing ? `, ${d.missing} pages missing` : ''}`); SCR.verify.push({ name: String(d.file || '').replace(/\.\w{2,4}$/, ''), dir: g.S ? g.S.dir : '' }); }
+      dbg('save', `Saved ${d.path || d.file}${d.bytes ? ` (${(d.bytes / 1048576).toFixed(1)} MB)` : ''}${d.missing ? `, ${d.missing} pages missing` : ''}${d.dropped ? `; left out ${d.dropped}` : ''}`); SCR.verify.push({ name: String(d.file || '').replace(/\.\w{2,4}$/, ''), dir: g.S ? g.S.dir : '' }); }
     else { g.x.st = 'failed'; g.x.why = d.why; BGN.failed++; dbg('error', `Couldn\u2019t save ${g.x.file}: ${d.why}`); }
     g.ok(); here(); bgTick(); return;
   }

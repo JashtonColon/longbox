@@ -429,6 +429,7 @@ public class MainActivity extends Activity implements Core.Platform {
         int[] missing = new int[1];
         final long[] last = new long[1];
         String info = j.optString("info", null);
+        final List<String> dropped = new ArrayList<String>();
         File f = Grab.run(j.optString("dir"), j.getString("name"), urls, refs, comicsDir(), new Grab.Fetcher() {
             public byte[] get(String url, String referer) throws IOException {
                 if (!browser) return image(url, referer, 0, false);
@@ -449,8 +450,30 @@ public class MainActivity extends Activity implements Core.Platform {
                 last[0] = now;
                 emit("sprogress", "{\"req\":" + Core.q(req) + ",\"done\":" + done + ",\"total\":" + total + "}");
             }
-        }, missing, info);
-        emit("sdone", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + ",\"path\":" + Core.q(f.getAbsolutePath()) + ",\"bytes\":" + f.length() + ",\"missing\":" + missing[0] + "}");
+        }, missing, info, new Grab.Shrink() {
+            public int[] grey(byte[] b) { return shrunkGrey(b); }
+        }, dropped);
+        emit("sdone", "{\"req\":" + Core.q(req) + ",\"file\":" + Core.q(f.getName()) + ",\"path\":" + Core.q(f.getAbsolutePath()) + ",\"bytes\":" + f.length() + ",\"missing\":" + missing[0] + ",\"dropped\":" + Core.q(join(dropped)) + "}");
+    }
+
+    static String join(List<String> xs) { StringBuilder b = new StringBuilder(); for (String x : xs) b.append(b.length() > 0 ? ", " : "").append(x); return b.toString(); }
+
+    /** A picture shrunk to about 240 pixels wide, as {width, height, grey levels...} (for Grab.ad). */
+    static int[] shrunkGrey(byte[] b) {
+        BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+        o.inJustDecodeBounds = false; o.inSampleSize = 1;
+        while (o.outWidth / (o.inSampleSize * 2) >= 240) o.inSampleSize *= 2;
+        Bitmap big = BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        if (big == null) return null;
+        int w = 240, h = Math.max(16, Math.round(240f * big.getHeight() / big.getWidth()));
+        Bitmap s = Bitmap.createScaledBitmap(big, w, h, true);
+        int[] px = new int[w * h]; s.getPixels(px, 0, w, 0, 0, w, h);
+        if (s != big) s.recycle(); big.recycle();
+        int[] out = new int[2 + w * h]; out[0] = w; out[1] = h;
+        for (int i = 0; i < px.length; i++) { int c = px[i]; out[2 + i] = (((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114) / 1000; }
+        return out;
     }
 
     // ---- saved data -------------------------------------------------------------------

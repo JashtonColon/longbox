@@ -49,6 +49,26 @@ public class GrabTest {
     File odd = Grab.run("A/B: C?", "X: Y/Z", new String[] { base + "/img/2.png" }, new String[1], comics, f, (d, t) -> {}, missing);
     ok("odd names are made safe", odd.getName().equals("X Y Z.cbz") && odd.getParentFile().getName().equals("A B C") && odd.getParentFile().getParentFile().equals(comics));
     ok("sniffs image types", "jpg".equals(Grab.sniff(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0})) && "webp".equals(Grab.sniff("RIFF0000WEBPxx".getBytes())) && Grab.sniff("<html>hello there".getBytes()) == null);
+    // ad pages (the Newcomic.org page) are left out of the .cbz; a PC stand-in for the phone's shrinker
+    Grab.Shrink shrink = b -> { try { java.awt.image.BufferedImage im = javax.imageio.ImageIO.read(new ByteArrayInputStream(b)); if (im == null) return null;
+        int w = 240, h = Math.max(16, Math.round(240f * im.getHeight() / im.getWidth())); java.awt.image.BufferedImage sm = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g2 = sm.createGraphics(); g2.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR); g2.drawImage(im, 0, 0, w, h, null); g2.dispose();
+        int[] gr = new int[2 + w * h]; gr[0] = w; gr[1] = h; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int c = sm.getRGB(x, y); gr[2 + y * w + x] = (((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114) / 1000; } return gr; } catch (IOException e) { return null; } };
+    File ads = new File("devtest/ads"); String[] real = ads.list((d, n) -> n.startsWith("case_")); Arrays.sort(real);
+    Grab.Fetcher local = (u, r) -> java.nio.file.Files.readAllBytes(new File(ads, u).toPath());
+    List<String> dropped = new ArrayList<>();
+    String[] withAd = { real[0], real[1], real[2], real[3], real[4], "newcomic.jpg" };
+    File a1 = Grab.run("Ads", "Ad at the end", withAd, new String[6], comics, local, (d, t) -> {}, missing, null, shrink, dropped);
+    try (ZipFile z = new ZipFile(a1)) { ok("the Newcomic.org page at the end is left out", z.size() == 5 && missing[0] == 0 && dropped.size() == 1 && dropped.get(0).contains("page 6")); }
+    dropped.clear();
+    String[] adFirst = { "newcomic.jpg", real[0], real[1], real[2], real[3], real[4] };
+    File a2 = Grab.run("Ads", "Ad first", adFirst, new String[6], comics, local, (d, t) -> {}, missing, null, shrink, dropped);
+    try (ZipFile z = new ZipFile(a2)) { ok("... and at the start", z.size() == 5 && dropped.size() == 1 && dropped.get(0).contains("page 1")); }
+    dropped.clear();
+    File a3 = Grab.run("Ads", "No ad", real, new String[real.length], comics, local, (d, t) -> {}, missing, null, shrink, dropped);
+    try (ZipFile z = new ZipFile(a3)) { ok("real pages are all kept", z.size() == real.length && dropped.isEmpty()); }
+    File a4 = Grab.run("Ads", "Short", new String[] { real[0], "newcomic.jpg" }, new String[2], comics, local, (d, t) -> {}, missing, null, shrink, dropped);
+    try (ZipFile z = new ZipFile(a4)) { ok("a comic under 5 pages is never trimmed", z.size() == 2); }
     s.stop(0); System.out.println(pass + " of " + (pass + fail) + " passed"); System.exit(fail == 0 ? 0 : 1);
   }
 }

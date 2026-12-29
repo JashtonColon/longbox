@@ -29,6 +29,7 @@ class Helper {
       this.win.webContents.send('job', id, j.op, j.arg);
     }
   }
+  async grey(bytes) { const r = await this.run('grey', { bytes }).catch(() => null); return r && r.g ? [r.w, r.h, ...r.g] : null; }
   async shrink(bytes, width) { const r = await this.run('shrink', { bytes, width }).catch(() => null); return r && Buffer.from(r); }
   async file(f) { const s = await fs.promises.stat(f), key = `${f}|${s.size}|${s.mtimeMs}`; this.keys.set(key, f); if (this.keys.size > 200) this.keys.delete(this.keys.keys().next().value); return { key, size: s.size }; }
   async pdfPages(f) { return this.run('pdfPages', await this.file(f)); }

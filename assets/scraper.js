@@ -168,6 +168,14 @@ const BC = {
   sourceUrls: (r) => {
     // r, from the site rules: the text in a page picture's address, and the links to ignore
     r = r || { image: 'batcave', ignore: 'android-chrome|apple-touch|favicon|/logo|/icons?/|/static/' };
+    // Batcave: the page's code lists placeholder pictures, and the reader's own scripts swap in the real
+    // ones (window.__DATA__.images). Use that list once it's been swapped; never the one in the code.
+    const D = window.__DATA__, inline = [...document.scripts].map(s => s.textContent).find(t => t.includes('__DATA__')) || '';
+    if (D && Array.isArray(D.images)) {
+      const base = u => String(u).split('?')[0].split('/').pop();
+      const live = D.images.map(String).filter(u => /^https?:/.test(u));
+      return live.length && !live.some(u => inline.includes(base(u))) ? live : null;   // null: turn the pages instead
+    }
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
     const re = new RegExp(`https?:\\/\\/[^"'\\s<>()]*${esc(r.image)}[^"'\\s<>()]*?\\.(?:jpe?g|png|webp|avif|gif)(?:\\?[^"'\\s<>()]*)?`, 'gi'), skip = new RegExp(r.ignore, 'i'), out = [];
@@ -549,7 +557,13 @@ async function work() {
   SCR.running = true; SCR.stop = false; Native.keepAwake(true); BGN.saved = BGN.failed = 0; bgTick();
   const saving = new Set();
   try {
-    for (let j; !SCR.stop && (j = SCR.queue.find(q => q.x.st === 'wait'));) {
+    // the next one waiting; a save still going can put its comic back to try again (placeholder pages)
+    const next = async () => { for (;;) { const w = SCR.queue.find(q => q.x.st === 'wait'); if (w || !saving.size) return w; await Promise.race(saving); } };
+    for (let j; !SCR.stop && (j = await next());) {
+      while (!SCR.stop && SCR.pauseUntil > Date.now()) {          // Batcave sent placeholder pages: give it a rest
+        note(`Batcave is sending placeholder pages. Waiting ${Math.ceil((SCR.pauseUntil - Date.now()) / 1000)} s before the next one`); here(); await sleep(1000);
+      }
+      if (SCR.stop) break;
       const { S, x } = j; SCR.cur = j;
       x.st = 'pages'; note(`${x.label}: finding the pages`); here();
       try {
@@ -715,6 +729,10 @@ LB.on = (n, d) => {
     for (const q of SCR.queue) if (q.x === g.x) q.at = Date.now();
     if (n === 'sdone') { g.x.st = 'done'; BGN.saved++; if (d.missing) g.x.why = d.missing + ' page' + (d.missing > 1 ? 's' : '') + ' missing';
       dbg('save', `Saved ${d.path || d.file}${d.bytes ? ` (${(d.bytes / 1048576).toFixed(1)} MB)` : ''}${d.missing ? `, ${d.missing} pages missing` : ''}${d.dropped ? `; left out ${d.dropped}` : ''}`); SCR.verify.push({ name: String(d.file || '').replace(/\.\w{2,4}$/, ''), dir: g.S ? g.S.dir : '' }); }
+    else if (/placeholder pages/.test(d.why || '') && !g.x.decoyTry) {   // Batcave is throttling: wait, then try this one again
+      g.x.decoyTry = 1; g.x.st = 'wait'; g.x.why = ''; SCR.pauseUntil = Date.now() + 180000;
+      dbg('scraper', `${g.x.file}: ${d.why} Waiting 3 minutes, then trying it again.`); if (!SCR.running) setTimeout(work, 1000);
+    }
     else { g.x.st = 'failed'; g.x.why = d.why; BGN.failed++; dbg('error', `Couldn\u2019t save ${g.x.file}: ${d.why}`); }
     g.ok(); here(); bgTick(); return;
   }

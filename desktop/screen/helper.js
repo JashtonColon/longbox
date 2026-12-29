@@ -12,6 +12,17 @@ async function shrink({ bytes, width }) {
   const cv = new OffscreenCanvas(w, h), x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(b, 0, 0); b.close();
   return jpeg(cv, .85);
 }
+/** A picture as grey levels about 240 wide, for the ad-page check: { w, h, g }. The browser engine reads
+    WebP, which Electron's own decoder (nativeImage) can't, and Batcave's pages are often WebP. */
+async function grey({ bytes }) {
+  let b; try { b = await createImageBitmap(new Blob([bytes])); } catch { return null; }
+  const w = Math.min(240, b.width), h = Math.max(16, Math.round(b.height * w / b.width));
+  const s = await createImageBitmap(b, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' }); b.close();
+  const cv = new OffscreenCanvas(w, h), x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(s, 0, 0); s.close();
+  const px = x.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000;
+  return { w, h, g };
+}
 const docs = new Map();
 function pdf({ key, size }) {
   let d = docs.get(key); docs.delete(key);
@@ -31,5 +42,5 @@ async function pdfPage(a) {
   const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .9)); cv.width = cv.height = 0;
   return new Uint8Array(await blob.arrayBuffer());
 }
-const OPS = { shrink, pdfPage, pdfPages: async a => (await pdf(a)).numPages };
+const OPS = { shrink, grey, pdfPage, pdfPages: async a => (await pdf(a)).numPages };
 Main.jobs(async (id, op, arg) => { try { Main.done(id, true, await OPS[op](arg)); } catch (e) { Main.done(id, false, String(e && e.message || e)); } });

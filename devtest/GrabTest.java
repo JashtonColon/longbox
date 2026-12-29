@@ -87,6 +87,24 @@ public class GrabTest {
       ok("takes it out in place: pages and ComicInfo kept, date kept", z.getEntry("zz-newcomic.jpg") == null && z.getEntry("005.jpg") != null && z.getEntry("ComicInfo.xml") != null && z.size() == 6 && same && c1.lastModified() / 1000 == 1700000000L);
     }
     ok("then finds nothing more", Ads.find(c1, shrink) == null && !new File(lib, "Old #1.cbz.lbtmp").exists());
+    // the versions of the page found in real downloads: with comicsall.net, and with ReadComicOnline too
+    for (String v : new String[] { "newcomic-comicsall.jpg", "newcomic-readcomiconline.jpg" }) {
+      File cv = new File(lib, v + ".cbz");
+      try (ZipOutputStream zo = new ZipOutputStream(new FileOutputStream(cv))) {
+        String[] from = { v, real[0], real[1], real[2], real[3], real[4] };
+        for (int i = 0; i < from.length; i++) { zo.putNextEntry(new ZipEntry(String.format("%03d.jpg", i + 1))); zo.write(Files.readAllBytes(new File(ads, from[i]).toPath())); zo.closeEntry(); }
+      }
+      Ads.Found fv = Ads.find(cv, shrink);
+      ok("finds the real " + v.replace("newcomic-", "").replace(".jpg", "") + " version", fv != null && fv.pages.equals(Arrays.asList(0)));
+    }
+    // Batcave's placeholder pages (grey stripes) instead of the comic: refused, nothing saved
+    String[] decoyComic = { real[0], "decoy-page.jpg", "decoy-page.jpg", "decoy-page.jpg", "decoy-page.jpg", "decoy-page.jpg", "decoy-page.jpg" };
+    String why = "";
+    try { Grab.run("Ads", "Placeholders", decoyComic, new String[7], comics, local, (d, t) -> {}, missing, null, shrink, new ArrayList<>()); } catch (IOException e) { why = e.getMessage(); }
+    ok("placeholder pages are refused with a clear message", why.startsWith(Grab.DECOY_WHY) && !new File(comics, "Ads/Placeholders.cbz").exists());
+    String[] oneDecoy = { real[0], real[1], real[2], "decoy-page.jpg", real[3], real[4], real[0] };
+    File od = Grab.run("Ads", "One odd page", oneDecoy, new String[7], comics, local, (d, t) -> {}, missing, null, shrink, new ArrayList<>());
+    ok("one odd page alone doesn't fail a comic", od.exists());
     s.stop(0); System.out.println(pass + " of " + (pass + fail) + " passed"); System.exit(fail == 0 ? 0 : 1);
   }
   static byte[] readAll(ZipFile z, ZipEntry e) throws IOException { try (InputStream in = z.getInputStream(e)) { return in.readAllBytes(); } }

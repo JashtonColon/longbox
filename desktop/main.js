@@ -193,9 +193,10 @@ async function anyWay(url, referer) {                             // the way tha
   throw last;
 }
 const grabs = { busy: 0, list: [] }, adStop = new Set();
-/** A picture shrunk to 240 pixels wide as [width, height, grey levels...], for grab's ad check. */
-function shrunkGrey(b) {
-  const img = nativeImage.createFromBuffer(Buffer.from(b)); if (img.isEmpty()) return null;
+/** A picture shrunk to 240 pixels wide as [width, height, grey levels...], for the ad-page check. */
+async function shrunkGrey(b) {
+  const img = nativeImage.createFromBuffer(Buffer.from(b));
+  if (img.isEmpty()) return helper.grey(b);                         // WebP and others nativeImage can't read
   const s = img.resize({ width: 240, quality: 'good' }), { width: w, height: h } = s.getSize(), px = s.toBitmap(), out = [w, h];
   for (let i = 0; i < w * h; i++) out.push((px[i * 4 + 2] * 299 + px[i * 4 + 1] * 587 + px[i * 4] * 114) / 1000);   // BGRA
   return out;

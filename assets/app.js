@@ -142,7 +142,14 @@ function found() {
   return `<div class="grid ${set.group === 'series' ? 'mix' : ''}">${items.map(x => x.b ? book(x.b) : run(x.k, x.l)).join('')}</div>`;
 }
 
+/* Books off screen aren't laid out (content-visibility), so the browser guesses their height. Tell it the
+   real height of one on screen, or a scroll position put back after a redraw lands too far down. */
+function bookHeight() {
+  const v = view.getBoundingClientRect(), b = [...view.querySelectorAll('.grid .book')].find(e => { const r = e.getBoundingClientRect(); return r.height && r.top >= v.top - 1 && r.bottom <= v.bottom + 1; });
+  if (b) document.documentElement.style.setProperty('--bookh', Math.round(b.getBoundingClientRect().height) + 'px');
+}
 function render(keep) {
+  bookHeight();
   const y = view.scrollTop, cur = stack[stack.length - 1];
   view.innerHTML = cur ? screens[cur.s](cur.a) : screens[tab]();
   view.scrollTop = keep ? y : cur && cur.y || 0;

@@ -101,6 +101,19 @@ const LISTS = (() => {
     if (!A.size || !B.size) return 0;
     return [...A].filter(w => B.has(w)).length / Math.min(A.size, B.size);
   }
+  /** A Batcave series that has no single issues, only trades (X-Men '92 (2015) is one TPB in 6 parts):
+      [{ title, hrefs }] with each trade's parts in order, or null. */
+  const TRADE_RE = /\b(tpb|trade paperback|hc|hardcover|omnibus|collection|complete|vol(ume)?\.?\s*\d+|book\s*\d+)\b/i;
+  function tradesOnly(bc) {
+    const E = bc.entries, by = new Map();
+    if (!E.length) return null;
+    for (const e of E) {
+      const base = e.title.replace(PART_RE, '').trim();
+      if (e.explicit || !TRADE_RE.test(base)) return null;          // a single issue or something else: not trades only
+      if (!by.has(base)) by.set(base, []); by.get(base).push(e);
+    }
+    return [...by].map(([title, es]) => ({ title, hrefs: es.sort((a, b) => (a.part || 0) - (b.part || 0)).map(e => e.href), parts: es.length }));
+  }
   /** The reader link(s) for one list item on a Batcave series, or null. */
   function lookup(it, g, bc) {
     const E = bc.entries;
@@ -368,6 +381,11 @@ const LISTS = (() => {
         if (g.status !== 'confirmed') g.status = 'check';
       }
     }
+    g.trade = null;
+    if (!g.found[0] && !g.annual && g.match) {                // no issues, but maybe the whole series as a trade
+      const t = tradesOnly(await bcList(g.match.url));
+      if (t) { g.trade = t; g.found = [its.length, its.length]; g.missing = []; g.extra = []; say(`${g.name}: only as a trade on Batcave (${t.map(x => x.title).join(', ')})`); }
+    }
     if (!g.found[0]) { g.extra = []; if (g.status !== 'confirmed') g.status = 'not found'; return; }
     if (g.status === 'not found') g.status = 'check';
     const c = (g.candidates || []).find(x => x.url === (g.match || best.o).url) || {}, close = g.first_year && c.year && Math.abs(c.year - g.first_year) <= 1;
@@ -394,16 +412,34 @@ const LISTS = (() => {
   /* ---- downloading ---- */
   const width = p => Math.max(4, String(p.items.length).length);
   const fileOf = (p, it) => `${String(it.pos).padStart(width(p), '0')} - ${fileSafe(it.title)}`;
+  /** A trade standing in for a series: numbered where the series' first issue is. */
+  const tradeFile = (p, it, t) => `${String(it.pos).padStart(width(p), '0')} - ${fileSafe(t.title.replace(PART_RE, '').trim())}`;
+  /** The list's files in reading order, a trade once in place of its series' issues. */
+  function listFiles(p, want) {
+    const out = [], seen = new Set();
+    for (const it of p.items.filter(x => want.includes(x))) {
+      const g = p.groups[it.series];
+      if (g && g.trade && g.match) { if (!seen.has(g.name)) { seen.add(g.name); for (const t of g.trade) out.push(tradeFile(p, it, t)); } }
+      else out.push(fileOf(p, it));
+    }
+    return out;
+  }
   async function download(p) {
     if (L.busy) return; L.busy = 'get'; paint();
     try {
       const dir = fileSafe(p.name), want = p.items.filter(it => p.groups[it.series] && p.groups[it.series].include && isOut(it));
       let names = []; try { names = JSON.parse(Native.comicsIn(dir) || '[]'); } catch (e) { /* none yet */ }
       const have = new Set(names.map(n => n.replace(/\.\w{2,4}$/, '').toLowerCase()));
-      const S = { src: 'Batcave', title: p.name, dir, meta: {}, url: p.url, list: true }, xs = [], missing = [];
+      const S = { src: 'Batcave', title: p.name, dir, meta: {}, url: p.url, list: true }, xs = [], missing = [], traded = new Set();
       for (const [n, it] of want.entries()) {
         if (L.stop) break;
         const file = fileOf(p, it), g = p.groups[it.series];
+        if (g.trade && g.match) {                              // the series only as a trade: that, once
+          if (traded.has(g.name)) continue; traded.add(g.name);
+          for (const t of g.trade) { const f = tradeFile(p, it, t); if (have.has(f.toLowerCase())) continue;
+            xs.push({ kind: 'trade', label: t.title.replace(PART_RE, ''), file: f, hrefs: t.hrefs, num: null, meta: { series: gtitle(g).replace(/\s*\(\d{4}\)\s*$/, ''), year: g.match.year } }); }
+          continue;
+        }
         if (have.has(file.toLowerCase())) continue;
         if (!g.match) { missing.push(it.title); continue; }
         say(`Finding the issues: ${n + 1} of ${want.length}`);
@@ -414,7 +450,7 @@ const LISTS = (() => {
         xs.push({ kind: 'issue', label: it.title, file, hrefs, num: parseFloat(it.num) || null, meta: { series: gtitle(g).replace(/\s*\(\d{4}\)\s*$/, ''), number: it.num, year: g.match.year } });
       }
       p.missing = missing; save();
-      if (typeof ORDERS === 'object') ORDERS.fromList(p, dir, p.items.filter(it => want.includes(it)).map(it => fileOf(p, it)));
+      if (typeof ORDERS === 'object') ORDERS.fromList(p, dir, listFiles(p, want));
       if (xs.length) queue(S, xs); else toast(missing.length ? `Nothing to download: ${missing.length} not found on Batcave` : 'Everything on this list is in your library.');
     } finally { L.busy = ''; L.stop = false; say(''); }
   }
@@ -466,11 +502,11 @@ const LISTS = (() => {
     return title(p.name, 1) + `<p class="soft" style="padding:0 var(--pad) 10px">${p.items.length} issues, ${gs.length} series${sum ? ' \u00b7 ' + esc(sum) : ''}</p>
       <div class="btns" style="padding:0 var(--pad) 12px">${L.busy ? `<button class="btn" data-act="rlstop">Stop</button>` : `<button class="btn" data-act="rlfind" data-n="${esc(name)}">${inc.some(g => g.status) ? 'Find again' : 'Find on Batcave'}</button><button class="btn hot" data-act="rlget" data-n="${esc(name)}" ${inc.some(g => g.match) ? '' : 'disabled'}>Download ${out} issue${out === 1 ? '' : 's'}</button>`}</div>
       ${L.note ? `<p class="soft scr-note">${esc(L.note)}</p>` : ''}${leftOut(p)}${queueLine()}
-      <div class="rl-cols">${problems(p)}<div class="rl-main">${gs.map(g => { const [i, t] = ST[g.status || ''] || ST['']; return row(g.include ? i : 'x', g.name, [g.include ? t : 'Skipped', g.found && g.found[1] ? `${g.found[0]} of ${g.found[1]} issue${g.found[1] === 1 ? '' : 's'}` : `${g.count} issue${g.count === 1 ? '' : 's'}`, g.match ? '\u2192 ' + g.match.title : ''].filter(Boolean).join(' \u00b7 '), `data-act="rlgroup" data-n="${esc(name)}" data-g="${esc(g.name)}"`); }).join('')}</div></div>
+      <div class="rl-cols">${problems(p)}<div class="rl-main">${gs.map(g => { const [i, t] = ST[g.status || ''] || ST['']; return row(g.include ? i : 'x', g.name, [g.include ? t : 'Skipped', g.trade ? `${g.found[1]} issue${g.found[1] === 1 ? '' : 's'}, only as ${g.trade.length === 1 ? 'a trade' : g.trade.length + ' trades'}` : g.found && g.found[1] ? `${g.found[0]} of ${g.found[1]} issue${g.found[1] === 1 ? '' : 's'}` : `${g.count} issue${g.count === 1 ? '' : 's'}`, g.match ? '\u2192 ' + g.match.title : ''].filter(Boolean).join(' \u00b7 '), `data-act="rlgroup" data-n="${esc(name)}" data-g="${esc(g.name)}"`); }).join('')}</div></div>
       <div class="btns" style="padding:16px var(--pad)"><button class="btn quiet" data-act="rldrop" data-n="${esc(name)}">Remove this list</button></div>`;
   };
   function groupSheet(p, g) {
-    open(`<h2>${esc(g.name)}</h2><p class="soft" style="margin:6px 0 12px">${g.count} issue${g.count === 1 ? '' : 's'} on the list${g.first_year ? `, ${g.first_year}${g.last_year && g.last_year !== g.first_year ? '\u2013' + g.last_year : ''}` : ''}.${g.missing && g.missing.length ? ` Not on Batcave: ${esc(g.missing.slice(0, 4).join(', '))}${g.missing.length > 4 ? '\u2026' : ''}` : ''}</p>
+    open(`<h2>${esc(g.name)}</h2><p class="soft" style="margin:6px 0 12px">${g.count} issue${g.count === 1 ? '' : 's'} on the list${g.first_year ? `, ${g.first_year}${g.last_year && g.last_year !== g.first_year ? '\u2013' + g.last_year : ''}` : ''}.${g.trade ? ` Batcave only has it as ${g.trade.length === 1 ? 'a trade' : 'trades'}, so ${g.trade.length === 1 ? 'that\u2019s' : 'those are'} downloaded instead: ${esc(g.trade.map(t => t.title.replace(PART_RE, '').trim() + (t.parts > 1 ? ` (${t.parts} parts, joined)` : '')).join(', '))}.` : ''}${g.missing && g.missing.length ? ` Not on Batcave: ${esc(g.missing.slice(0, 4).join(', '))}${g.missing.length > 4 ? '\u2026' : ''}` : ''}</p>
       <button class="line" role="switch" aria-checked="${!!g.include}" data-act="rlinc" data-n="${esc(p.name)}" data-g="${esc(g.name)}"><span>Download this series</span><span class="sw"></span></button>
       <div class="menu"><b style="display:block;padding-top:12px">Which Batcave series is it?</b>
       ${(g.candidates || []).slice(0, 8).map((c, i) => `<button data-act="rlpick" data-n="${esc(p.name)}" data-g="${esc(g.name)}" data-i="${i}"><span style="flex:1">${esc(c.title)}</span>${g.match && g.match.url === c.url ? ic('ok') : ''}</button>`).join('') || '<p class="soft">No search results yet. Tap Find on Batcave.</p>'}</div>
@@ -498,5 +534,5 @@ const LISTS = (() => {
       g.match = { title: u, name: g.name, year: null, url: BCU + '/' + m[0] }; g.status = 'confirmed'; g.include = true; g.found = null; save(); close(); render(true);
       bcSeriesLinks(g.match.url).then(r => { g.match.title = r.title || g.match.title; return verify(p, g); }).then(() => { save(); paint(); }).catch(() => {}); }
   }, true);
-  return { plans: () => plans, L, lookup, verify, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
+  return { plans: () => plans, L, lookup, verify, download, tradesOnly, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
 })();

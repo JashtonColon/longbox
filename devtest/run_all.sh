@@ -12,5 +12,6 @@ for t in test scraper_test update_test fixes_test features_test ads_test scroll_
   echo "== $t"; timeout 900 python3 devtest/$t.py "$W" "$P" > "$W/$t.log" 2>&1 || fail=1
   grep -E "^FAIL|passed$|Error" "$W/$t.log" | head -20
 done
+for t in devtest/lists_*_test.js; do echo "== $t"; node "$t" | grep -E "^FAIL|of [0-9]+$|/[0-9]+$|ERR" || fail=1; done
 echo "== GrabTest"; java -cp "$W/classes" GrabTest "$W/grab" 2>&1 | grep -E "FAIL|passed" | tail -3
 kill $S; exit $fail

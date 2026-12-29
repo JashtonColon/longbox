@@ -5,10 +5,10 @@ cd "$(dirname "$0")/.."
 pkill -f "DevServer $W/phone" 2>/dev/null; sleep 0.5
 rm -rf "$W" && mkdir -p "$W"
 python3 devtest/make_comics.py "$W/phone" >/dev/null || exit 1
-javac -nowarn -d "$W/classes" src/com/longbox/reader/{Core,Book,Grab}.java devtest/DevServer.java devtest/GrabTest.java 2>&1 | grep -vE "^(Picked up|Note:)"
+javac -nowarn -d "$W/classes" src/com/longbox/reader/{Core,Book,Grab,Ads}.java devtest/DevServer.java devtest/GrabTest.java 2>&1 | grep -vE "^(Picked up|Note:)"
 java -cp "$W/classes" DevServer "$W/phone" "$W/store" assets "$P" > "$W/server.log" 2>&1 & S=$!
 sleep 2; fail=0
-for t in test scraper_test update_test fixes_test features_test; do
+for t in test scraper_test update_test fixes_test features_test ads_test; do
   echo "== $t"; timeout 900 python3 devtest/$t.py "$W" "$P" > "$W/$t.log" 2>&1 || fail=1
   grep -E "^FAIL|passed$|Error" "$W/$t.log" | head -20
 done

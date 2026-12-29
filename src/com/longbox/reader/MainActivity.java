@@ -25,6 +25,7 @@ public class MainActivity extends Activity implements Core.Platform {
     boolean reading;
     final ExecutorService work = Executors.newFixedThreadPool(3);
     final ExecutorService scans = Executors.newSingleThreadExecutor();
+    final Set<String> adStop = Collections.synchronizedSet(new HashSet<String>());
     final ExecutorService grabs = Executors.newFixedThreadPool(2);   // Comic Scraper: comics saving at once
     Site site;                                                       // Comic Scraper's browser for the comic sites
     Updater upd;                                                     // the built-in updater
@@ -605,6 +606,57 @@ public class MainActivity extends Activity implements Core.Platform {
                     if (!MainActivity.this.hasAccess()) throw new IOException("Allow file access first so comics can be saved.");
                     grabComic(req, json);
                 } catch (Exception e) { emit("sfail", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        /** Looks through the library's .cbz files for ad pages (Ads.java). Emits adprog and addone. */
+        @JavascriptInterface public void adCheck(final String req) {
+            scans.execute(new Runnable() { public void run() {
+                try {
+                    Map<String, File> all = new LinkedHashMap<String, File>(core.files);
+                    int done = 0, total = all.size(); long last = 0;
+                    StringBuilder found = new StringBuilder();
+                    for (Map.Entry<String, File> e : all.entrySet()) {
+                        if (adStop.remove(req)) break;
+                        Ads.Found f = null;
+                        try { f = Ads.find(e.getValue(), new Grab.Shrink() { public int[] grey(byte[] b) { return shrunkGrey(b); } }); } catch (Throwable x) { /* damaged: skip */ }
+                        if (f != null) {
+                            StringBuilder pages = new StringBuilder();
+                            for (int i = 0; i < f.pages.size(); i++) pages.append(i > 0 ? "," : "").append(f.pages.get(i));
+                            found.append(found.length() > 0 ? "," : "").append("{\"id\":").append(Core.q(e.getKey())).append(",\"name\":").append(Core.q(f.file.getName()))
+                                 .append(",\"pages\":[").append(pages).append("],\"count\":").append(f.count).append(",\"which\":").append(Core.q(f.which.get(0))).append("}");
+                        }
+                        done++;
+                        if (System.currentTimeMillis() - last > 400 || done == total) { last = System.currentTimeMillis(); emit("adprog", "{\"req\":" + Core.q(req) + ",\"done\":" + done + ",\"total\":" + total + "}"); }
+                    }
+                    emit("addone", "{\"req\":" + Core.q(req) + ",\"checked\":" + done + ",\"found\":[" + found + "]}");
+                } catch (Exception e) { emit("addone", "{\"req\":" + Core.q(req) + ",\"why\":" + Core.q(why(e)) + "}"); }
+            } });
+        }
+        @JavascriptInterface public void adStop(String req) { adStop.add(req); }
+        /** Takes the ad pages out of the given books (ids from adCheck). Emits adprog and adfixed with each book's new id. */
+        @JavascriptInterface public void adRemove(final String req, final String idsJson) {
+            scans.execute(new Runnable() { public void run() {
+                StringBuilder fixed = new StringBuilder(), failed = new StringBuilder();
+                try {
+                    org.json.JSONArray ids = new org.json.JSONArray(idsJson);
+                    for (int i = 0; i < ids.length(); i++) {
+                        String id = ids.getString(i); File f = core.files.get(id);
+                        if (f == null) continue;
+                        try {
+                            Ads.Found a = Ads.find(f, new Grab.Shrink() { public int[] grey(byte[] b) { return shrunkGrey(b); } });
+                            if (a == null) continue;
+                            File g = Ads.remove(f, a.names);
+                            String now = Core.id(g.getName(), g.length());
+                            StringBuilder pages = new StringBuilder();
+                            for (int k = 0; k < a.pages.size(); k++) pages.append(k > 0 ? "," : "").append(a.pages.get(k));
+                            fixed.append(fixed.length() > 0 ? "," : "").append("{\"old\":").append(Core.q(id)).append(",\"id\":").append(Core.q(now)).append(",\"name\":").append(Core.q(g.getName())).append(",\"pages\":[").append(pages).append("]}");
+                        } catch (Exception e) {
+                            failed.append(failed.length() > 0 ? "," : "").append("{\"name\":").append(Core.q(f.getName())).append(",\"why\":").append(Core.q(why(e))).append("}");
+                        }
+                        emit("adprog", "{\"req\":" + Core.q(req) + ",\"done\":" + (i + 1) + ",\"total\":" + ids.length() + "}");
+                    }
+                    emit("adfixed", "{\"req\":" + Core.q(req) + ",\"fixed\":[" + fixed + "],\"failed\":[" + failed + "]}");
+                } catch (Exception e) { emit("adfixed", "{\"req\":" + Core.q(req) + ",\"fixed\":[" + fixed + "],\"failed\":[" + failed + "],\"why\":" + Core.q(why(e)) + "}"); }
             } });
         }
         /** Like download, into a folder inside Comics (a series from the PC's shared library). */

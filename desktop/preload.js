@@ -3,7 +3,7 @@
    Calls that answer straight away are sent synchronously, as on the phone. */
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const NOW = ['hasAccess', 'night', 'load', 'save', 'volumes', 'listDirs', 'setSaveRoot', 'saveRoot', 'defaultComics', 'remove', 'saveThumb', 'rarBegin', 'rarPage', 'rarEnd', 'comicsIn', 'debugInfo', 'driveStatus', 'driveSetup', 'appVersion', 'loose'];
-const SEND = ['askAccess', 'scan', 'look', 'rarAbort', 'http', 'download', 'downloadTo', 'siteGo', 'siteRun', 'siteForget', 'siteShow', 'keepAwake', 'fetchText', 'grab', 'copyText', 'shareText', 'bgShow', 'bgStop', 'tell', 'later',
+const SEND = ['askAccess', 'scan', 'look', 'rarAbort', 'http', 'download', 'downloadTo', 'siteGo', 'siteRun', 'siteForget', 'siteShow', 'keepAwake', 'fetchText', 'grab', 'adCheck', 'adStop', 'adRemove', 'copyText', 'shareText', 'bgShow', 'bgStop', 'tell', 'later',
   'driveConnect', 'driveCancel', 'driveForget', 'driveOpen', 'driveGet', 'drivePut', 'checkUpdate', 'installUpdate', 'cancelUpdate', 'openReleases', 'browse', 'fullscreen', 'ready', 'showFile'];
 const api = {};
 for (const n of NOW) api[n] = (...a) => ipcRenderer.sendSync('now', n, a);

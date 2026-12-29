@@ -7,7 +7,7 @@
    never loads anything from the internet: what sites send back reaches it only as text. */
 const { app, BrowserWindow, WebContentsView, ipcMain, protocol, session, nativeTheme, dialog, shell, clipboard, powerSaveBlocker, Notification, Menu, safeStorage, nativeImage } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), { Readable } = require('stream');
-const C = require('./lib/core'), grab = require('./lib/grab'), web = require('./lib/net'), assets = require('./lib/assets');
+const C = require('./lib/core'), grab = require('./lib/grab'), ads = require('./lib/ads'), web = require('./lib/net'), assets = require('./lib/assets');
 const { Helper } = require('./lib/helper'), { Watch } = require('./lib/watch'), { Sync } = require('./lib/sync'), { Updater, PAGE } = require('./lib/updater');
 
 const ROOT = __dirname, TITLE = 36, MUSEUMS = ['digitalcomicmuseum.com', 'comicbookplus.com'];
@@ -192,7 +192,7 @@ async function anyWay(url, referer) {                             // the way tha
   for (let v = 0; v < 3; v++) { const w = (first + v) % 3; try { const b = await picture(url, referer, w, true); if (grab.sniffPic(b)) { imageWay = w; return b; } last = new web.Plain('not a picture: ' + grab.describe(b)); } catch (e) { last = e; } }
   throw last;
 }
-const grabs = { busy: 0, list: [] };
+const grabs = { busy: 0, list: [] }, adStop = new Set();
 /** A picture shrunk to 240 pixels wide as [width, height, grey levels...], for grab's ad check. */
 function shrunkGrey(b) {
   const img = nativeImage.createFromBuffer(Buffer.from(b)); if (img.isEmpty()) return null;
@@ -271,6 +271,34 @@ const DO = {
   siteGo(url) { if (/^https?:\/\//.test(url)) site.webContents.loadURL(url).catch(() => {}); },
   siteRun, siteForget: r => { waiting.delete(r); }, siteShow: on => showSite(!!on), fetchText,
   grab(req, json) { grabs.list.push([req, json]); nextGrab(); },
+  /* ad pages in comics already in the library (lib/ads.js): look first, then take them out */
+  async adCheck(req) {
+    try {
+      const all = [...core.files], found = []; let done = 0, last = 0;
+      for (const [id, file] of all) {
+        if (adStop.delete(req)) break;
+        let f = null; try { f = await ads.find(file, shrunkGrey); } catch (e) { /* damaged: skip */ }
+        if (f) found.push({ id, name: path.basename(file), pages: f.pages, count: f.count, which: f.which[0] });
+        done++; if (Date.now() - last > 400 || done === all.length) { last = Date.now(); emit('adprog', { req, done, total: all.length }); }
+      }
+      emit('addone', { req, checked: done, found });
+    } catch (e) { emit('addone', { req, why: web.why(e) }); }
+  },
+  adStop: req => { adStop.add(req); },
+  async adRemove(req, idsJson) {
+    const fixed = [], failed = [], ids = parse(idsJson, []);
+    for (let i = 0; i < ids.length; i++) {
+      const file = core.files.get(ids[i]); if (!file) continue;
+      try {
+        const f = await ads.find(file, shrunkGrey); if (!f) continue;
+        await ads.remove(file, f.names);
+        const now = core.record(file, fs.statSync(file)).id;
+        fixed.push({ old: ids[i], id: now, name: path.basename(file), pages: f.pages });
+      } catch (e) { failed.push({ name: path.basename(file), why: web.why(e) }); }
+      emit('adprog', { req, done: i + 1, total: ids.length });
+    }
+    emit('adfixed', { req, fixed, failed });
+  },
   keepAwake: on => { wake = block(!!on, wake, 'prevent-app-suspension'); },
   copyText: t => clipboard.writeText(String(t)),
   async shareText(name, t) { const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('desktop'), C.safeName(name) + '.txt'), filters: [{ name: 'Text', extensions: ['txt'] }] }); if (!r.canceled) fs.promises.writeFile(r.filePath, String(t)).catch(() => {}); },

@@ -35,7 +35,7 @@ class Book {
         });
     }
 
-    private static ZipFile openZip(File f) throws IOException {
+    static ZipFile openZip(File f) throws IOException {
         try { return new ZipFile(f); }
         catch (Exception e) {
             // File names saved in an old encoding

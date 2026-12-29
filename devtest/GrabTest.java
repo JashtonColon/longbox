@@ -69,6 +69,25 @@ public class GrabTest {
     try (ZipFile z = new ZipFile(a3)) { ok("real pages are all kept", z.size() == real.length && dropped.isEmpty()); }
     File a4 = Grab.run("Ads", "Short", new String[] { real[0], "newcomic.jpg" }, new String[2], comics, local, (d, t) -> {}, missing, null, shrink, dropped);
     try (ZipFile z = new ZipFile(a4)) { ok("a comic under 5 pages is never trimmed", z.size() == 2); }
+    // ad pages in comics already in the library (Ads.java): found, taken out in place, the rest untouched
+    File lib = new File(comics, "Library"); lib.mkdirs();
+    File c1 = new File(lib, "Old #1.cbz");
+    try (ZipOutputStream zo = new ZipOutputStream(new FileOutputStream(c1))) {
+      String[] names6 = { "001.jpg", "002.jpg", "003.jpg", "004.jpg", "005.jpg", "zz-newcomic.jpg" }; String[] from = { real[0], real[1], real[2], real[3], real[4], "newcomic.jpg" };
+      for (int i = 0; i < names6.length; i++) { zo.putNextEntry(new ZipEntry(names6[i])); zo.write(Files.readAllBytes(new File(ads, from[i]).toPath())); zo.closeEntry(); }
+      zo.putNextEntry(new ZipEntry("ComicInfo.xml")); zo.write("<ComicInfo><Series>Old</Series></ComicInfo>".getBytes("UTF-8")); zo.closeEntry();
+    }
+    c1.setLastModified(1700000000000L);
+    Ads.Found af = Ads.find(c1, shrink);
+    ok("finds the ad page in a comic already downloaded", af != null && af.names.equals(Arrays.asList("zz-newcomic.jpg")) && af.pages.equals(Arrays.asList(5)) && af.count == 6);
+    byte[] p2 = Files.readAllBytes(new File(ads, real[1]).toPath());
+    Ads.remove(c1, af.names);
+    try (ZipFile z = new ZipFile(c1)) {
+      boolean same = Arrays.equals(p2, readAll(z, z.getEntry("002.jpg")));
+      ok("takes it out in place: pages and ComicInfo kept, date kept", z.getEntry("zz-newcomic.jpg") == null && z.getEntry("005.jpg") != null && z.getEntry("ComicInfo.xml") != null && z.size() == 6 && same && c1.lastModified() / 1000 == 1700000000L);
+    }
+    ok("then finds nothing more", Ads.find(c1, shrink) == null && !new File(lib, "Old #1.cbz.lbtmp").exists());
     s.stop(0); System.out.println(pass + " of " + (pass + fail) + " passed"); System.exit(fail == 0 ? 0 : 1);
   }
+  static byte[] readAll(ZipFile z, ZipEntry e) throws IOException { try (InputStream in = z.getInputStream(e)) { return in.readAllBytes(); } }
 }

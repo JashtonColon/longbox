@@ -337,19 +337,29 @@ const LISTS = (() => {
     const pool = cur && cur.have > 0 ? [cur, ...tried.filter(t => t !== cur && t.have > cur.have && ts(t.o) >= ts(cur.o) - 0.01)] : tried;
     const best = pool.reduce((a, b) => (b.have > a.have || (b.have === a.have && ts(b.o) > ts(a.o))) ? b : a);
     g.found = [best.have, its.length]; g.missing = best.missing.slice(0, 50);
-    if (!best.have) { if (g.status !== 'confirmed') g.status = 'not found'; return; }
     if (best.o.url !== (g.match || {}).url) { g.match = best.o; if (g.status !== 'confirmed') g.status = 'check'; }
     g.extra = [];
-    if (best.missing.length) {                 // higher numbers Batcave filed under another series of the same name
-      const main = await bcList(best.o.url), extras = [];
-      for (const c of g.candidates || []) {
-        if (c.url === best.o.url || (c.title_score || 0) < 0.96) continue;
+    // Legacy numbers: Batcave files Fantastic Four (1998) #500-588 under the 1961 series, and
+    // Amazing Spider-Man (1998) #500-700 under 1963. Look in other series with the same name for
+    // numbers higher than the main page goes, even when the main page has none of the list.
+    if (best.missing.length) {
+      const main = await bcList(best.o.url), extras = [], top = topNum(main);
+      const higher = its.some(it => !lookup(it, g, main) && /^\d+(\.\d+)?$/.test(it.num) && top !== null && +it.num > top);
+      const same = (g.candidates || []).filter(c => c.url !== best.o.url && (c.title_score || 0) >= 0.96);
+      if (higher && !same.length) {           // the older series wasn't in the first page of results
+        say(`${g.name}: looking for other ${gtitle(g)} series (legacy numbers)`);
+        try { for (const c of await bcSearch(gtitle(g), 3)) { const x = cand(c); x.score = scoreCand(g, x); if (x.url !== best.o.url && (x.title_score || 0) >= 0.96 && !same.some(y => y.url === x.url)) same.push(x); } } catch (e) {}
+      }
+      for (const c of higher ? same : []) {
+        say(`${g.name}: checking ${c.title} for higher numbers`);
         const x = await bcList(c.url), gained = its.filter(it => !lookupAll(it, g, main, extras) && lookupAll(it, g, main, [...extras, x]));
-        if (gained.length) { extras.push(x); g.extra.push({ title: c.title, url: c.url }); }
+        if (gained.length) { extras.push(x); g.extra.push({ title: c.title, url: c.url }); if (!(g.candidates || []).some(y => y.url === c.url)) (g.candidates = g.candidates || []).push(c); }
         if (g.extra.length >= 3) break;
       }
       if (g.extra.length) { const still = its.filter(it => !lookupAll(it, g, main, extras)); g.found = [its.length - still.length, its.length]; g.missing = still.map(it => it.title).slice(0, 50); }
     }
+    if (!g.found[0]) { g.extra = []; if (g.status !== 'confirmed') g.status = 'not found'; return; }
+    if (g.status === 'not found') g.status = 'check';
     const c = (g.candidates || []).find(x => x.url === best.o.url) || {}, close = g.first_year && c.year && Math.abs(c.year - g.first_year) <= 1;
     if (g.status === 'check' && g.found[0] === g.found[1] && ((c.title_score || 0) >= 0.96 || ((c.title_score || 0) >= 0.85 && close))) g.status = 'matched';
   }
@@ -454,5 +464,5 @@ const LISTS = (() => {
       g.match = { title: u, name: g.name, year: null, url: BCU + '/' + m[0] }; g.status = 'confirmed'; g.include = true; g.found = null; save(); close(); render(true);
       bcSeriesLinks(g.match.url).then(r => { g.match.title = r.title || g.match.title; return verify(p, g); }).then(() => { save(); paint(); }).catch(() => {}); }
   }, true);
-  return { plans: () => plans, L, lookup, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
+  return { plans: () => plans, L, lookup, verify, titleScore, scoreCand, cand, splitTitle, issueMap, queries, cbPath, cbPlan };
 })();
